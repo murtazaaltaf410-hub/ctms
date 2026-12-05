@@ -1,4 +1,4 @@
-import 'package:ctms/core/models/live_bus.dart';
+import 'package:ctms/core/models/models.dart';
 import 'package:ctms/core/ui/theme.dart';
 import 'package:ctms/features/admin/admin_models.dart';
 import 'package:ctms/features/admin/bus_attention_sheet.dart';
@@ -11,6 +11,9 @@ LiveBus bus(
   String status = 'on_time',
   BusState state = BusState.live,
   String? note,
+  TripDirection direction = TripDirection.toCampus,
+  DateTime? delayedSince,
+  StopReport? stopReport,
 }) => LiveBus(
   busId: 'id-$label',
   label: label,
@@ -27,6 +30,9 @@ LiveBus bus(
   recordedAt: DateTime.utc(2026, 1, 1, 10),
   state: state,
   clockSkewS: 0,
+  direction: direction,
+  delayedSince: delayedSince,
+  stopReport: stopReport,
 );
 
 AdminRoute route(String name, String status, {bool active = true}) =>
@@ -178,5 +184,94 @@ void main() {
     await tester.tap(find.byKey(const Key('bus-attention-open-buses')));
     await tester.pumpAndSettle();
     expect(opened, [PulseTarget.buses]);
+  });
+
+  const loop = AdminRoute(
+    id: 'r1',
+    name: 'North Campus Loop',
+    status: 'active',
+    active: true,
+    stopCount: 2,
+    stops: [
+      AdminStop(id: 's1', name: 'Handwara', sequence: 1, lat: 34.4, lng: 74.3),
+      AdminStop(id: 's2', name: 'Delina', sequence: 2, lat: 34.2, lng: 74.4),
+    ],
+  );
+
+  test('a delayed bus row counts minutes and names the route as driven', () {
+    final items = buildAttentionItems(
+      summary: null,
+      buses: [
+        bus(
+          'NC-03',
+          status: 'delayed',
+          direction: TripDirection.fromCampus,
+          delayedSince: DateTime.utc(2026, 1, 1, 10),
+        ),
+      ],
+      routes: const [],
+      liveRoutes: const [loop],
+      now: DateTime.utc(2026, 1, 1, 10, 12),
+    );
+    expect(items.single.title, 'Bus NC-03 delayed · 12 min');
+    expect(items.single.detail, endsWith('Delina to Handwara'));
+    expect(busRouteLabel(bus('NC-01'), const [loop]), 'Handwara to Delina');
+    expect(busRouteLabel(bus('NC-01'), const []), 'North Campus Loop');
+  });
+
+  testWidgets('attention sheet: delay, stopped since, place and reason', (
+    tester,
+  ) async {
+    final flagged = bus(
+      'NC-03',
+      status: 'delayed',
+      delayedSince: DateTime.utc(2026, 1, 1, 10),
+      stopReport: StopReport(
+        startedAt: DateTime.utc(2026, 1, 1, 10, 2),
+        reason: 'traffic',
+        note: 'Jam at the gate',
+        lat: 34.30001,
+        lng: 74.35002,
+        nearestStopName: 'Delina',
+      ),
+    );
+    await tester.pumpWidget(
+      host(
+        BusAttentionDetails(
+          bus: flagged,
+          routeName: 'Handwara to Delina',
+          now: DateTime.utc(2026, 1, 1, 10, 9),
+        ),
+      ),
+    );
+    String row(String key) =>
+        tester.widget<Text>(find.byKey(Key('bus-attention-$key'))).data!;
+    expect(row('status'), 'Delayed for 9 min');
+    expect(row('route'), 'Handwara to Delina');
+    expect(row('stopped'), startsWith('Since '));
+    expect(row('stopped'), endsWith('(7 min ago)'));
+    expect(row('reason'), 'Stuck in traffic: Jam at the gate');
+    expect(row('location'), 'Near Delina');
+    expect(row('coordinates'), '34.30001, 74.35002');
+  });
+
+  testWidgets('without a stop report the sheet falls back to the client', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      host(
+        BusAttentionDetails(
+          bus: bus('NC-03', status: 'delayed', note: 'Heavy traffic'),
+          now: DateTime.utc(2026, 1, 1, 10, 9),
+          nearest: (stop: loop.stops.first, distanceM: 20),
+        ),
+      ),
+    );
+    String row(String key) =>
+        tester.widget<Text>(find.byKey(Key('bus-attention-$key'))).data!;
+    expect(row('status'), 'Delayed');
+    expect(row('reason'), 'Heavy traffic');
+    expect(row('location'), 'At Handwara');
+    expect(find.byKey(const Key('bus-attention-stopped')), findsNothing);
   });
 }

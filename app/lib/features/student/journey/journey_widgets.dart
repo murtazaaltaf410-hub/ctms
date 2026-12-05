@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 
 import '../../../core/models/models.dart';
 import '../../../core/ui/theme.dart';
+import '../../../core/util/trip_status_text.dart';
 import '../student_providers.dart';
 
 /// "From FIRST to LAST". Students only get those two stops from the
@@ -52,13 +53,6 @@ const _etaCardBg = Color(0xFF253426);
 const _etaCardFg = Color(0xFFF4F7EC);
 const _etaCardMuted = Color(0xFFC9D8B4);
 
-String _statusText(String status) => switch (status) {
-  'on_time' => 'On time',
-  'delayed' => 'Delayed',
-  'breakdown' => 'Breakdown',
-  _ => status,
-};
-
 String _etaText(BusEta eta, Duration cap) {
   if (eta.passed) return 'Passed';
   if (eta.capped) return '${cap.inMinutes}+ min';
@@ -96,6 +90,7 @@ class MyEtaCard extends ConsumerStatefulWidget {
 
 class _MyEtaCardState extends ConsumerState<MyEtaCard> {
   Timer? _timer;
+  Timer? _clock;
 
   @override
   void initState() {
@@ -104,11 +99,16 @@ class _MyEtaCardState extends ConsumerState<MyEtaCard> {
       widget.refreshEvery,
       (_) => ref.invalidate(myEtaProvider),
     );
+    // Keeps "Delayed · N min" counting between ETA refreshes.
+    _clock = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (mounted) setState(() {});
+    });
   }
 
   @override
   void dispose() {
     _timer?.cancel();
+    _clock?.cancel();
     super.dispose();
   }
 
@@ -199,7 +199,10 @@ class _MyEtaCardState extends ConsumerState<MyEtaCard> {
                         ).copyWith(color: c.gold),
                       ),
                     Text(
-                      _statusText(first.status).toUpperCase(),
+                      statusWithDelay(
+                        first.status,
+                        first.delayAt(),
+                      ).toUpperCase(),
                       style: CtmsText.ui(context, 13, FontWeight.w600).copyWith(
                         color: broken
                             ? const Color(0xFFFFB4AB)
@@ -266,9 +269,10 @@ class _RetryRow extends StatelessWidget {
   );
 }
 
-/// The student's pickup pin and the driver's answer: waiting for the driver
-/// (a student of another bus), accepted, or the plain "requested" for a
-/// student of the trip's own bus.
+/// The student's pickup pin and how far it got: "Sent to driver" until a
+/// driver on the route has it on screen (`seen_at`), then "Driver received
+/// your request"; for a student of another bus, waiting for the driver's
+/// decision, then accepted.
 class PickupStatusCard extends StatelessWidget {
   const PickupStatusCard({super.key, required this.pickup, this.onCancel});
 
@@ -288,7 +292,9 @@ class PickupStatusCard extends StatelessWidget {
       PickupDecision.needsDecision => (
         Icons.hourglass_top,
         c.delayed,
-        'Waiting for the driver',
+        pickup.seenAt == null
+            ? 'Sent to driver'
+            : 'Driver received your request',
         'This is not your usual bus, so the driver has to accept your '
             'pickup first.',
       ),
@@ -298,14 +304,16 @@ class PickupStatusCard extends StatelessWidget {
         'Driver accepted your pickup',
         null,
       ),
-      _ => (
-        Icons.place,
-        c.olive,
-        'Pickup requested · ${pickup.direction.label}',
+      _ when pickup.seenAt != null => (
+        Icons.mark_chat_read_outlined,
+        c.onTime,
+        'Driver received your request',
         null,
       ),
+      _ => (Icons.send_outlined, c.olive, 'Sent to driver', null),
     };
     final detail = [
+      pickup.direction.label,
       pickup.routeName,
       if (pickup.label != null) pickup.label!,
       if (minutes > 0) 'expires in $minutes min',

@@ -73,6 +73,7 @@ class TransitMapPreview extends StatelessWidget {
     this.followBusId,
     this.dark = false,
     this.footerBuilder,
+    this.legend = false,
   }) : assert(
          (data == null) != (dataBuilder == null),
          'Pass exactly one of data or dataBuilder',
@@ -83,6 +84,9 @@ class TransitMapPreview extends StatelessWidget {
   final String title;
   final double height;
   final bool fitCamera;
+
+  /// Show a small key (bus, stops, pickups) for what is on the map.
+  final bool legend;
 
   /// Keep the camera on this bus until the user pans.
   final String? followBusId;
@@ -104,6 +108,7 @@ class TransitMapPreview extends StatelessWidget {
                 fitCamera: fitCamera,
                 followBusId: followBusId,
                 dark: dark,
+                legend: legend,
               ),
             ),
           ),
@@ -124,6 +129,7 @@ class TransitMapPreview extends StatelessWidget {
                     followBusId: followBusId,
                     dark: dark,
                     footerBuilder: footerBuilder,
+                    legend: legend,
                   ),
                 ),
               ),
@@ -181,6 +187,7 @@ class TransitMapFullscreenPage extends StatelessWidget {
     this.followBusId,
     this.dark = false,
     this.footerBuilder,
+    this.legend = false,
   }) : assert(
          (data == null) != (dataBuilder == null),
          'Pass exactly one of data or dataBuilder',
@@ -192,6 +199,7 @@ class TransitMapFullscreenPage extends StatelessWidget {
   final String? followBusId;
   final bool dark;
   final TransitMapFooterBuilder? footerBuilder;
+  final bool legend;
 
   @override
   Widget build(BuildContext context) {
@@ -211,6 +219,7 @@ class TransitMapFullscreenPage extends StatelessWidget {
                     fitCamera: true,
                     followBusId: followBusId,
                     dark: dark,
+                    legend: legend,
                   ),
                 ),
               ),
@@ -289,6 +298,7 @@ class TransitMap extends StatefulWidget {
     required this.fitCamera,
     this.followBusId,
     this.dark = false,
+    this.legend = false,
   });
 
   final TransitMapData data;
@@ -298,6 +308,7 @@ class TransitMap extends StatefulWidget {
   /// Keep the camera on this bus while the user has not touched the map.
   final String? followBusId;
   final bool dark;
+  final bool legend;
 
   /// Replaces the Google map in widget tests.
   @visibleForTesting
@@ -414,7 +425,16 @@ class _TransitMapState extends State<TransitMap> {
       }
     }
     if (data.stops.isNotEmpty) _renderStop(_stopStyle(null, 0));
+    if (data.pickups.isNotEmpty) {
+      _render(
+        _pickupKey,
+        () => renderPickupMarker(dark: widget.dark, dpr: _dpr),
+        pickupMarkerSize,
+      );
+    }
   }
+
+  static const _pickupKey = 'pickup';
 
   void _renderStop(_StopStyle stop) => _render(
     stop.key,
@@ -563,6 +583,19 @@ class _TransitMapState extends State<TransitMap> {
     );
   }
 
+  Marker _pickupMarker(TransitMapPickup pickup) {
+    final icon = _icons[_pickupKey];
+    return Marker(
+      markerId: MarkerId('pickup-${pickup.id}'),
+      position: LatLng(pickup.position.latitude, pickup.position.longitude),
+      icon: icon ?? BitmapDescriptor.defaultMarker,
+      visible: icon != null,
+      anchor: const Offset(0.5, 0.5),
+      zIndexInt: 2,
+      infoWindow: InfoWindow(title: pickup.label),
+    );
+  }
+
   Set<Marker> _markers() => {
     for (final bus in widget.data.buses) _busMarker(bus),
     for (final route in widget.data.routes)
@@ -570,6 +603,7 @@ class _TransitMapState extends State<TransitMap> {
         _stopMarker(route.stops[i], _stopStyle(i, route.stops.length)),
     for (final stop in widget.data.stops)
       _stopMarker(stop, _stopStyle(null, 0)),
+    for (final pickup in widget.data.pickups) _pickupMarker(pickup),
   };
 
   Set<Polyline> _polylines() {
@@ -656,6 +690,17 @@ class _TransitMapState extends State<TransitMap> {
                   ),
           ),
         ),
+        if (widget.legend)
+          Positioned(
+            left: 10,
+            // Under the close row in fullscreen; bottom corner in the preview
+            // (Recenter takes the other corner).
+            top: _isFullscreen ? top + 66 : null,
+            bottom: _isFullscreen ? null : 10,
+            child: IgnorePointer(
+              child: TransitMapLegend(data: widget.data, dark: widget.dark),
+            ),
+          ),
         if (!_autoCamera && _canRecenter)
           Positioned(
             right: 12,
@@ -704,4 +749,73 @@ class _RecenterButton extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Small key for what the map shows: the bus, route stops and pickup pins.
+/// Built from the data, so it never lists something that is not drawn.
+class TransitMapLegend extends StatelessWidget {
+  const TransitMapLegend({super.key, required this.data, this.dark = false});
+
+  final TransitMapData data;
+  final bool dark;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.ctms;
+    final palette = dark ? CtmsColors.dark : CtmsColors.light;
+    final entries = <(Widget, String)>[
+      if (data.buses.isNotEmpty)
+        (_LegendDot(color: palette.olive, icon: Icons.directions_bus), 'Bus'),
+      if (data.hasStops) (_LegendDot(color: palette.olive), 'Stops'),
+      if (data.pickups.isNotEmpty)
+        (_LegendDot(color: palette.blue, icon: Icons.person), 'Pickup'),
+    ];
+    if (entries.isEmpty) return const SizedBox.shrink();
+    return Container(
+      key: const Key('transit-map-legend'),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: c.surface.withValues(alpha: 0.92),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: c.border),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final (dot, label) in entries)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 2),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  dot,
+                  const SizedBox(width: 6),
+                  Text(label, style: CtmsText.ui(context, 12, FontWeight.w500)),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _LegendDot extends StatelessWidget {
+  const _LegendDot({required this.color, this.icon});
+
+  final Color color;
+  final IconData? icon;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: 16,
+    height: 16,
+    decoration: BoxDecoration(
+      color: color,
+      shape: BoxShape.circle,
+      border: Border.all(color: Colors.white, width: 1.5),
+    ),
+    child: icon == null ? null : Icon(icon, size: 10, color: Colors.white),
+  );
 }

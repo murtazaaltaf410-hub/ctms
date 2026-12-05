@@ -16,7 +16,11 @@ import '../../core/ui/widgets/connection_banner.dart';
 import '../../core/ui/widgets/ctms_nav_bar.dart';
 import '../../core/ui/widgets/last_updated_text.dart';
 import '../../core/ui/widgets/live_state_pill.dart';
+import '../../core/ui/widgets/location_banner.dart';
+import '../../core/ui/widgets/minute_ticker.dart';
 import '../../core/ui/widgets/section_label.dart';
+import '../../core/util/route_label.dart';
+import '../../core/util/trip_status_text.dart';
 import '../../privacy/app_config.dart';
 import '../../privacy/consent.dart';
 import '../../push/push_service.dart';
@@ -336,7 +340,9 @@ class _LiveTab extends ConsumerWidget {
             onRefresh: refresh,
             child: ListView(
               padding: const EdgeInsets.all(16),
-              children: [_BusList(buses: visible, config: config)],
+              children: [
+                _BusList(buses: visible, config: config, route: route),
+              ],
             ),
           );
     final panel = _JourneyPanel(
@@ -360,6 +366,10 @@ class _LiveTab extends ConsumerWidget {
           return Column(
             children: [
               header,
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 16),
+                child: LocationBanner(),
+              ),
               Expanded(
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -378,6 +388,10 @@ class _LiveTab extends ConsumerWidget {
         return Column(
           children: [
             header,
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 16),
+              child: LocationBanner(),
+            ),
             Expanded(child: main),
             ConstrainedBox(
               constraints: BoxConstraints(maxHeight: box.maxHeight * 0.6),
@@ -482,7 +496,13 @@ class _JourneyPanel extends ConsumerWidget {
     }
     final km = primary?.distanceM;
     final busLabel = bus?.label ?? profile?.busLabel;
-    final routeName = bus?.routeName ?? profile?.routeName;
+    final routeName = bus == null
+        ? profile?.routeName
+        : directionalRouteName(
+            name: bus.routeName,
+            direction: bus.direction,
+            stops: detail?.value?.stops,
+          );
     final title = [busLabel, routeName].whereType<String>().join(' · ');
     final state = bus?.stateAt(
       DateTime.now().toUtc(),
@@ -585,21 +605,47 @@ class _JourneyPanel extends ConsumerWidget {
   }
 }
 
+/// How often a waiting pickup is re-read, to show when the driver has seen it
+/// or decided on it.
+const pickupRefresh = Duration(seconds: 15);
+
 /// "Request a pickup": a temporary pin the driver sees as a waiting student.
-class _PickupCard extends ConsumerWidget {
+/// While a pin waits it is re-read every [pickupRefresh] so "Sent to driver"
+/// turns into "Driver received your request" (or the driver's answer).
+class _PickupCard extends ConsumerStatefulWidget {
   const _PickupCard({required this.route});
 
   final RouteDetail? route;
 
-  Future<void> _cancel(
-    BuildContext context,
-    WidgetRef ref,
-    Pickup pickup,
-  ) async {
+  @override
+  ConsumerState<_PickupCard> createState() => _PickupCardState();
+}
+
+class _PickupCardState extends ConsumerState<_PickupCard> {
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer.periodic(pickupRefresh, (_) {
+      final pickup = ref.read(myPickupProvider).value;
+      if (mounted && pickup != null && pickup.status == 'waiting') {
+        ref.invalidate(myPickupProvider);
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _cancel(Pickup pickup) async {
     try {
       await ref.read(studentRepositoryProvider).cancelPickup(pickup.id);
     } catch (_) {
-      if (context.mounted) {
+      if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Could not cancel. Try again.')),
         );
@@ -610,16 +656,13 @@ class _PickupCard extends ConsumerWidget {
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final pickup = ref.watch(myPickupProvider).value;
     final rejected = pickup?.decision == PickupDecision.rejected;
     if (pickup != null && !rejected) {
-      return PickupStatusCard(
-        pickup: pickup,
-        onCancel: () => _cancel(context, ref, pickup),
-      );
+      return PickupStatusCard(pickup: pickup, onCancel: () => _cancel(pickup));
     }
-    final current = route;
+    final current = widget.route;
     final request = OutlinedButton.icon(
       onPressed: current == null
           ? null
@@ -630,9 +673,7 @@ class _PickupCard extends ConsumerWidget {
               );
               if (requested == true && context.mounted) {
                 ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Pickup requested. The driver will be told.'),
-                  ),
+                  const SnackBar(content: Text('Pickup sent to the driver.')),
                 );
               }
             },
@@ -672,6 +713,7 @@ class _BusMap extends ConsumerWidget {
     key: const Key('student-map'),
     title: 'Live bus map',
     height: height,
+    legend: true,
     dataBuilder: (context, ref) => studentMapData(
       colors: context.ctms,
       buses: ref
@@ -685,6 +727,7 @@ class _BusMap extends ConsumerWidget {
       route: routeId == null
           ? null
           : ref.watch(studentRouteProvider(routeId!)).value,
+      pickup: ref.watch(myPickupProvider).value,
     ),
     footerBuilder: (context, ref) => _PickupCard(
       route: routeId == null
@@ -705,14 +748,38 @@ TransitMapTone _mapTone(LiveBus bus) {
   };
 }
 
-/// Map content for a student: the visible buses and the approved route (the
-/// server already limits the stops to the first and last).
+/// "On time", "Delayed · 7 min" for a live bus at [now].
+String busStatusText(LiveBus bus, [DateTime? now]) =>
+    statusWithDelay(bus.status, bus.delayAt(now));
+
+/// The bus's route named the way it is driving; [route] gives the end stops.
+String busRouteName(LiveBus bus, RouteDetail? route) => directionalRouteName(
+  name: bus.routeName,
+  direction: bus.direction,
+  stops: route?.id == bus.routeId ? route?.stops : null,
+);
+
+/// Map content for a student: the visible buses, the approved route (the
+/// server already limits the stops to the first and last) and the student's
+/// own pickup pin while it waits.
 @visibleForTesting
 TransitMapData studentMapData({
   required CtmsColors colors,
   required List<LiveBus> buses,
   required RouteDetail? route,
+  Pickup? pickup,
+  DateTime? now,
 }) => TransitMapData(
+  pickups: [
+    if (pickup != null &&
+        pickup.status == 'waiting' &&
+        pickup.decision != PickupDecision.rejected)
+      TransitMapPickup(
+        id: pickup.id,
+        label: pickup.label ?? 'Your pickup',
+        position: MapCoordinate(pickup.lat, pickup.lng),
+      ),
+  ],
   buses: [
     for (final bus in buses)
       TransitMapBus(
@@ -721,8 +788,7 @@ TransitMapData studentMapData({
         position: MapCoordinate(bus.lat, bus.lng),
         heading: bus.heading,
         tone: _mapTone(bus),
-        detail:
-            '${bus.routeName} · ${bus.direction.label} · ${_statusText(bus.status)}',
+        detail: '${busRouteName(bus, route)} · ${busStatusText(bus, now)}',
       ),
   ],
   routes: route == null
@@ -752,9 +818,10 @@ TransitMapData studentMapData({
 );
 
 class _BusList extends StatelessWidget {
-  const _BusList({required this.buses, required this.config});
+  const _BusList({required this.buses, required this.config, this.route});
   final List<LiveBus> buses;
   final AppConfig config;
+  final RouteDetail? route;
   @override
   Widget build(BuildContext context) {
     if (buses.isEmpty) {
@@ -768,7 +835,10 @@ class _BusList extends StatelessWidget {
         ),
       );
     }
-    final now = DateTime.now().toUtc();
+    return MinuteTicker(builder: (context, clock) => _rows(clock.toUtc()));
+  }
+
+  Widget _rows(DateTime now) {
     return Column(
       children: buses.map((bus) {
         final state = bus.stateAt(
@@ -781,7 +851,7 @@ class _BusList extends StatelessWidget {
             leading: Icon(Icons.directions_bus, color: _stateColor(state)),
             title: Text(bus.label),
             subtitle: Text(
-              '${bus.routeName} · ${bus.direction.label}\n${_statusText(bus.status)}${bus.note == null ? '' : ': ${bus.note}'}',
+              '${busRouteName(bus, route)}\n${busStatusText(bus, now)}${bus.note == null ? '' : ': ${bus.note}'}',
             ),
             isThreeLine: true,
             trailing: Text(_stateText(state), textAlign: TextAlign.end),
@@ -947,12 +1017,6 @@ String _stateText(BusState state) => switch (state) {
   BusState.stopped => 'Stopped',
   BusState.stale => 'Last seen',
   BusState.offline => 'Offline',
-};
-String _statusText(String status) => switch (status) {
-  'on_time' => 'On time',
-  'delayed' => 'Delayed',
-  'breakdown' => 'Breakdown',
-  _ => status,
 };
 String _clock(DateTime time) =>
     DateFormat.yMMMd().add_jm().format(time.toLocal());

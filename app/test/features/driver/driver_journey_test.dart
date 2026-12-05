@@ -281,4 +281,148 @@ void main() {
     expect(find.text('Update status'), findsOneWidget);
     await close(tester, h);
   });
+
+  Map<String, dynamic> profileJson({String? routeId = 'r1', bool bus = true}) =>
+      {
+        'id': 'u1',
+        'name': 'Manzoor Ahmad',
+        'phone': null,
+        'has_photo': false,
+        'bus': bus
+            ? {
+                'id': 'b1',
+                'label': 'Bus 1',
+                'plate': 'JK01 A 1234',
+                'default_route_id': routeId,
+              }
+            : null,
+      };
+
+  Map<String, dynamic> routeDetail() => {
+    'id': 'r1',
+    'name': 'Handwara Line',
+    'status': 'active',
+    'polyline': null,
+    'length_m': null,
+    'stops': [
+      {
+        'id': 's1',
+        'name': 'Handwara',
+        'lat': 34.4,
+        'lng': 74.3,
+        'sequence': 1,
+        'dist_along_m': null,
+      },
+      {
+        'id': 's2',
+        'name': 'Delina',
+        'lat': 34.2,
+        'lng': 74.4,
+        'sequence': 2,
+        'dist_along_m': null,
+      },
+    ],
+  };
+
+  testWidgets('ready state shows the assigned route; start sends no route', (
+    tester,
+  ) async {
+    final h = await pump(tester, (o) {
+      if (o.path == 'me/driver-profile') return jsonBody(200, profileJson());
+      if (o.path == 'routes/assigned') {
+        return jsonBody(200, {
+          'items': [
+            {'id': 'r1', 'name': 'Handwara Line', 'stop_count': 2},
+            {'id': 'r2', 'name': 'Other Line', 'stop_count': 2},
+          ],
+        });
+      }
+      if (o.path == 'routes/r1') return jsonBody(200, routeDetail());
+      if (o.path == 'trips/start') return jsonBody(201, activeJson());
+      return jsonBody(200, null);
+    });
+    // No route picker: the bus's route is shown, read-only.
+    expect(find.byType(DropdownButtonFormField<String?>), findsNothing);
+    expect(find.text('Other Line'), findsNothing);
+    await tester.tap(find.text('To campus'));
+    await tester.pumpAndSettle();
+    expect(find.text('Handwara to Delina'), findsOneWidget);
+    await tester.tap(find.text('From campus'));
+    await tester.pumpAndSettle();
+    expect(find.text('Delina to Handwara'), findsOneWidget);
+
+    // The button goes through the consent and location gates first; the
+    // request itself carries only the direction.
+    await tester.runAsync(
+      () => h.container
+          .read(driverRepositoryProvider)
+          .startTrip(TripDirection.fromCampus),
+    );
+    final post = h.adapter.to('trips/start').single;
+    expect(post.data, {'direction': 'from_campus'});
+    await close(tester, h);
+  });
+
+  testWidgets('no assigned route: contact the admin, start disabled', (
+    tester,
+  ) async {
+    final h = await pump(tester, (o) {
+      if (o.path == 'me/driver-profile') {
+        return jsonBody(200, profileJson(routeId: null));
+      }
+      return jsonBody(200, o.path == 'routes/assigned' ? {'items': []} : null);
+    });
+    expect(
+      find.text(
+        'No route is assigned to your bus. Contact the transport admin.',
+      ),
+      findsOneWidget,
+    );
+    final button = tester.widget<FilledButton>(
+      find.ancestor(
+        of: find.text('Start Journey'),
+        matching: find.byWidgetPredicate((w) => w is FilledButton),
+      ),
+    );
+    expect(button.onPressed, isNull);
+    await close(tester, h);
+  });
+
+  testWidgets('no bus linked: contact the admin', (tester) async {
+    final h = await pump(tester, (o) {
+      if (o.path == 'me/driver-profile') {
+        return jsonBody(200, profileJson(bus: false));
+      }
+      return jsonBody(200, o.path == 'routes/assigned' ? {'items': []} : null);
+    });
+    expect(
+      find.text(
+        'No bus is linked to your account. Contact the transport admin.',
+      ),
+      findsOneWidget,
+    );
+    await close(tester, h);
+  });
+
+  testWidgets(
+    'a delayed trip shows how many minutes, and the route as driven',
+    (tester) async {
+      final since = DateTime.now().toUtc().subtract(const Duration(minutes: 7));
+      final h = await pump(tester, (o) {
+        if (o.path == 'trips/active') {
+          return jsonBody(200, {
+            ...activeJson(direction: 'from_campus'),
+            'status': 'delayed',
+            'delay_seconds': 420,
+            'delayed_since': since.toIso8601String(),
+          });
+        }
+        if (o.path == 'routes/r1') return jsonBody(200, routeDetail());
+        return jsonBody(200, {'items': []});
+      });
+      expect(find.text('DELAYED · 7 MIN'), findsOneWidget);
+      expect(find.text('Delina to Handwara'), findsWidgets);
+      await close(tester, h);
+    },
+  );
 }

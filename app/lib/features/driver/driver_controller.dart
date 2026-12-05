@@ -21,10 +21,14 @@ class DriverState {
     this.error,
     this.summary,
     this.stopEvent,
+    this.profile,
   });
 
   final Trip? trip;
   final List<RouteSummary> routes;
+
+  /// The driver's bus and its assigned route; null when it could not load.
+  final DriverProfile? profile;
   final bool loading;
   final bool busy;
   final int buffered;
@@ -51,6 +55,7 @@ class DriverState {
     StopEvent? stopEvent,
     bool clearStopEvent = false,
   }) => DriverState(
+    profile: profile,
     trip: clearTrip ? null : trip ?? this.trip,
     routes: routes ?? this.routes,
     loading: loading ?? this.loading,
@@ -114,9 +119,11 @@ class DriverController extends Notifier<DriverState> {
       final results = await Future.wait([
         _repository.activeTrip(),
         _repository.routes(),
+        _profileOrNull(),
       ]);
       final trip = results[0] as Trip?;
       final routes = results[1] as List<RouteSummary>;
+      final profile = results[2] as DriverProfile?;
       if (trip != null) {
         final limit = await _batchLimit;
         await _tracker.recover(trip, limit);
@@ -124,6 +131,7 @@ class DriverController extends Notifier<DriverState> {
       state = DriverState(
         trip: trip,
         routes: routes,
+        profile: profile,
         loading: false,
         buffered: trip == null ? 0 : await _buffer.count(trip.id),
       );
@@ -139,10 +147,21 @@ class DriverController extends Notifier<DriverState> {
     }
   }
 
-  Future<void> start(String? routeId, TripDirection direction) async {
+  /// The assigned route comes from the profile; without it the ready screen
+  /// still works and the server decides.
+  Future<DriverProfile?> _profileOrNull() async {
+    try {
+      return await _repository.profile();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Starts on the bus's assigned route; drivers never pick one.
+  Future<void> start(TripDirection direction) async {
     state = state.copyWith(busy: true, clearError: true);
     try {
-      final trip = await _repository.startTrip(routeId, direction);
+      final trip = await _repository.startTrip(direction);
       await _tracker.start(trip, await _batchLimit);
       state = state.copyWith(trip: trip, busy: false, buffered: 0);
       _watchTrip(true);
@@ -260,6 +279,7 @@ class DriverController extends Notifier<DriverState> {
       await _buffer.clearTrip(trip.id);
       state = DriverState(
         routes: state.routes,
+        profile: state.profile,
         loading: false,
         summary: summary,
       );

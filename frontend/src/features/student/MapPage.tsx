@@ -6,7 +6,7 @@ import { paths } from "../../api/endpoints";
 import type { RouteDto } from "../../api/types";
 import { useLive } from "../../live/liveStore";
 import { useLiveBuses } from "../../live/useLiveBuses";
-import { ago, isStale, kmh } from "../../lib";
+import { ago, isStale, kmh, statusText } from "../../lib";
 
 export default function MapPage() {
   useLiveBuses();
@@ -47,6 +47,7 @@ export default function MapPage() {
           {bus && (
             <InfoWindow position={{ lat: bus.lat, lng: bus.lng }} onCloseClick={() => setSel(null)}>
               <strong>Bus {bus.bus_id.slice(0, 6)}</strong><br />
+              {bus.status && <>{statusText(bus.status, bus)}<br /></>}
               {kmh(bus.speed_mps)} km/h · updated {ago(bus.updated_at)}
               {isStale(bus.updated_at) && <><br />Signal lost</>}
             </InfoWindow>

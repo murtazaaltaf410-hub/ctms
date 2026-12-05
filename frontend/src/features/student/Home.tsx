@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { get, listAll } from "../../api/client";
 import { paths } from "../../api/endpoints";
 import type { BusEta, MyBus, MyEta, RouteDto } from "../../api/types";
-import { ago, isStale, localTime } from "../../lib";
+import { ago, isStale, localTime, statusText } from "../../lib";
 import { useLive } from "../../live/liveStore";
 import BusCard from "./BusCard";
 
@@ -19,6 +19,9 @@ export default function Home() {
   const [eta, setEta] = useState<MyEta | null>(null);
   const [route, setRoute] = useState<RouteDto | null>(null);
   const [error, setError] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
+  // Keeps "Delayed · N min" counting between updates.
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 30_000); return () => clearInterval(t); }, []);
 
   useEffect(() => {
     let active = true;
@@ -64,7 +67,7 @@ export default function Home() {
           <div className="bar"><h2 id="next-bus-title">{next.label}</h2><span className={`status-chip ${stale ? "stale" : "live"}`}>{stale ? "Last seen" : "Live"}</span></div>
           <p className="journey-stop">{eta.target?.label ? `Your stop · ${eta.target.label}` : "Your route"}</p>
           <div className="eta-panel" aria-live="polite"><span>Arriving in</span><strong>{etaMinutes(next)}</strong></div>
-          <p className="muted">{stale ? `Last seen ${liveFix ? ago(liveFix.updated_at) : "recently"}` : next.status.replaceAll("_", " ")}</p>
+          <p className="muted">{stale ? `Last seen ${liveFix ? ago(liveFix.updated_at) : "recently"}` : statusText(liveFix?.status ?? next.status, liveFix?.status ? liveFix : next, now)}</p>
           <Link to="/map">View live map</Link>
         </section>
       )}

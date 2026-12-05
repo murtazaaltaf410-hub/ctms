@@ -38,7 +38,9 @@ class _Tracker extends DriverTracker {
   Future<void> stop() async {}
 }
 
-Trip trip() => Trip.fromJson({
+Trip trip() => Trip.fromJson(tripJson());
+
+Map<String, dynamic> tripJson() => {
   'id': 't1',
   'bus_id': 'b1',
   'bus_label': 'Bus 1',
@@ -56,7 +58,7 @@ Trip trip() => Trip.fromJson({
   'closed_by': null,
   'distance_m': 0,
   'last_fix_at': null,
-});
+};
 
 DriverFix fix(double lat, {String tripId = 't1', double? heading = 45}) =>
     DriverFix(
@@ -124,6 +126,47 @@ void main() {
       expect(bus.heading, 45);
       expect(bus.label, 'Bus 1');
     });
+
+    test('draws waiting students as pickup pins, not stops', () {
+      final data = driverMapData(
+        trip: trip(),
+        route: null,
+        fix: null,
+        pickups: [
+          WaitingStudent.fromJson({
+            'id': 'p1',
+            'lat': 34.11,
+            'lng': 74.81,
+            'label': 'Near the mosque',
+            'distance_m': 120,
+            'created_at': '2026-11-09T03:20:00Z',
+          }),
+        ],
+      );
+      expect(data.stops, isEmpty);
+      final pin = data.pickups.single;
+      expect(pin.id, 'p1');
+      expect(pin.label, 'Near the mosque');
+      expect(pin.position.latitude, 34.11);
+    });
+
+    test('names the route the way it is driven', () {
+      final route = RouteDetail.fromJson(routeJson());
+      final there = trip();
+      final back = Trip.fromJson({...tripJson(), 'direction': 'from_campus'});
+      expect(driverRouteTitle(there, route), 'Hazratbal to Campus');
+      expect(driverRouteTitle(back, route), 'Campus to Hazratbal');
+      // Before the route loads, the stored name.
+      expect(driverRouteTitle(back, null), 'North Loop');
+      expect(
+        driverMapData(
+          trip: back,
+          route: route,
+          fix: fix(34.1),
+        ).buses.single.detail,
+        'Campus to Hazratbal',
+      );
+    });
   });
 
   group('DriverLiveMap', () {
@@ -162,9 +205,22 @@ void main() {
           }),
         ],
       );
-      h.adapter.handler = (o) => o.path == 'routes/r1'
-          ? jsonBody(200, routeJson())
-          : jsonBody(200, null);
+      h.adapter.handler = (o) => switch (o.path) {
+        'routes/r1' => jsonBody(200, routeJson()),
+        'trips/t1/pickups' => jsonBody(200, {
+          'items': [
+            {
+              'id': 'p1',
+              'lat': 34.11,
+              'lng': 74.81,
+              'label': 'Near the mosque',
+              'distance_m': 120,
+              'created_at': '2026-11-09T03:20:00Z',
+            },
+          ],
+        }),
+        _ => jsonBody(200, null),
+      };
       addTearDown(h.container.dispose);
       await tester.pumpWidget(
         UncontrolledProviderScope(
@@ -196,6 +252,26 @@ void main() {
         ),
         hasLength(2),
       );
+    });
+
+    testWidgets('waiting students are pins on the map, with a legend', (
+      tester,
+    ) async {
+      await pump(tester);
+      tracker.publish(fix(34.1));
+      await tester.pump();
+      expect(
+        (full ?? preview)!.markers.map((m) => m.markerId.value),
+        contains('pickup-p1'),
+      );
+      final legend = find.byKey(const Key('transit-map-legend'));
+      expect(legend, findsOneWidget);
+      for (final label in ['Bus', 'Stops', 'Pickup']) {
+        expect(
+          find.descendant(of: legend, matching: find.text(label)),
+          findsOneWidget,
+        );
+      }
     });
 
     testWidgets('the bus moves with every GPS reading', (tester) async {

@@ -161,3 +161,37 @@ Future<Uint8List> renderStopDot({
     }
   });
 }
+
+/// Pickup pin size (logical px).
+const pickupMarkerSize = 28.0;
+
+/// A student's pickup pin: white ring, student-blue disc and a person glyph,
+/// so it never reads as a route stop.
+Future<Uint8List> renderPickupMarker({
+  required bool dark,
+  required double dpr,
+}) {
+  final c = dark ? CtmsColors.dark : CtmsColors.light;
+  const size = pickupMarkerSize;
+  return _render(size, dpr, (canvas) {
+    const center = Offset(size / 2, size / 2);
+    _shadow(canvas, center, size / 2 - 1.5);
+    canvas
+      ..drawCircle(center, size / 2 - 1, Paint()..color = _white)
+      ..drawCircle(center, size / 2 - 3.5, Paint()..color = c.blue)
+      // Head and shoulders.
+      ..drawCircle(center.translate(0, -3.2), 3, Paint()..color = _white)
+      ..drawPath(
+        Path()
+          ..moveTo(center.dx - 6, center.dy + 6.2)
+          ..quadraticBezierTo(
+            center.dx,
+            center.dy - 2.4,
+            center.dx + 6,
+            center.dy + 6.2,
+          )
+          ..close(),
+        Paint()..color = _white,
+      );
+  });
+}

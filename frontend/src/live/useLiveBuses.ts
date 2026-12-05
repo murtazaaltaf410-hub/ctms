@@ -20,20 +20,32 @@ export function useLiveBuses() {
     let syncVersion = 0;
     let syncingSocket: WebSocket | null = null;
     let queued: Record<string, unknown>[] = [];
-    const pendingStatus = new Map<string, { trip_id?: string; status?: string; note?: string | null; hasNote: boolean }>();
+    type Delay = Pick<BusFix, "delay_seconds" | "delayed_since" | "stop_report">;
+    const pendingStatus = new Map<string, { trip_id?: string; status?: string; note?: string | null; hasNote: boolean; delay?: Delay }>();
+
+    // A bus_status message replaces the delay and stop report as a whole.
+    const delayOf = (message: Record<string, unknown>): Delay | undefined =>
+      message.delay_seconds === undefined && message.delayed_since === undefined && message.stop_report === undefined
+        ? undefined
+        : {
+            delay_seconds: (message.delay_seconds as number | null | undefined) ?? null,
+            delayed_since: (message.delayed_since as string | null | undefined) ?? null,
+            stop_report: (message.stop_report as BusFix["stop_report"]) ?? null,
+          };
 
     const applyStatus = (busId: string, message: Record<string, unknown>) => {
       const status = message.status === undefined ? undefined : String(message.status);
       const note = message.note === undefined ? undefined : (message.note as string | null);
       const tripId = message.trip_id ? String(message.trip_id) : undefined;
+      const delay = delayOf(message);
       const existing = useLive.getState().buses[busId];
       if (existing) {
-        upsert({ ...existing, trip_id: tripId ?? existing.trip_id, status: status ?? existing.status,
+        upsert({ ...existing, ...delay, trip_id: tripId ?? existing.trip_id, status: status ?? existing.status,
           note: message.note === undefined ? existing.note : note, updated_at: new Date().toISOString() });
         return;
       }
       // The server's connect snapshot has no coordinates. Keep it until a position arrives.
-      pendingStatus.set(busId, { trip_id: tripId, status, note, hasNote: message.note !== undefined });
+      pendingStatus.set(busId, { trip_id: tripId, status, note, hasNote: message.note !== undefined, delay });
     };
 
     const snapshot = async () => {
@@ -42,7 +54,7 @@ export function useLiveBuses() {
         (Array.isArray(r) ? r : r.items).forEach((fix) => {
           const status = pendingStatus.get(fix.bus_id);
           pendingStatus.delete(fix.bus_id);
-          upsert({ ...fix, trip_id: status?.trip_id ?? fix.trip_id, status: status?.status ?? fix.status,
+          upsert({ ...fix, ...status?.delay, trip_id: status?.trip_id ?? fix.trip_id, status: status?.status ?? fix.status,
             note: status?.hasNote ? status.note : fix.note });
         });
       } catch {
@@ -77,6 +89,7 @@ export function useLiveBuses() {
         const existing = useLive.getState().buses[busId];
         upsert({
           ...existing,
+          ...status?.delay,
           bus_id: busId,
           trip_id: status?.trip_id ?? (m.trip_id ? String(m.trip_id) : existing?.trip_id),
           lat: Number(m.lat),

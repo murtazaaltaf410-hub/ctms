@@ -9,7 +9,11 @@ import '../../core/models/models.dart';
 import '../../core/ui/maps/transit_map.dart';
 import '../../core/ui/maps/transit_map_models.dart';
 import '../../core/ui/theme.dart';
+import '../../core/ui/widgets/location_banner.dart';
+import '../../core/ui/widgets/minute_ticker.dart';
 import '../../core/util/clock_format.dart';
+import '../../core/util/route_label.dart';
+import '../../core/util/trip_status_text.dart';
 import '../../privacy/consent.dart';
 import '../../push/push_service.dart';
 import 'driver_controller.dart';
@@ -39,8 +43,6 @@ class _DriverBody extends ConsumerStatefulWidget {
 }
 
 class _DriverBodyState extends ConsumerState<_DriverBody> {
-  String? _routeId;
-
   /// Mornings default to the way in, afternoons and evenings to the way home.
   TripDirection _direction = DateTime.now().hour < 12
       ? TripDirection.toCampus
@@ -78,9 +80,7 @@ class _DriverBodyState extends ConsumerState<_DriverBody> {
       await _showLocationGate(gate);
       return;
     }
-    await ref
-        .read(driverControllerProvider.notifier)
-        .start(_routeId, _direction);
+    await ref.read(driverControllerProvider.notifier).start(_direction);
   }
 
   Future<void> _showLocationGate(LocationGate gate) async {
@@ -203,7 +203,7 @@ class _DriverBodyState extends ConsumerState<_DriverBody> {
               for (final status in TripStatus.values)
                 DropdownMenuItem(
                   value: status,
-                  child: Text(_statusText(status)),
+                  child: Text(tripStatusLabel(status.wire)),
                 ),
             ],
             onChanged: busy
@@ -260,13 +260,15 @@ class _DriverBodyState extends ConsumerState<_DriverBody> {
           assigned: roster.hasValue ? roster.value!.length : null,
         ),
         const SizedBox(height: 20),
-        RouteStrip(
-          map: DriverLiveMap(trip: trip),
-          caption: trip.movedAt == null
-              ? 'Not moving yet'
-              : 'Moving since ${formatClock(trip.movedAt!)}',
-          status: trip.status,
-          statusLabel: _statusText(trip.status),
+        MinuteTicker(
+          builder: (context, now) => RouteStrip(
+            map: DriverLiveMap(trip: trip),
+            caption: trip.movedAt == null
+                ? 'Not moving yet'
+                : 'Moving since ${formatClock(trip.movedAt!)}',
+            status: trip.status,
+            statusLabel: statusWithDelay(trip.status.wire, trip.delayAt(now)),
+          ),
         ),
         if (trip.note != null && trip.note!.isNotEmpty)
           Padding(
@@ -333,57 +335,113 @@ class _DriverBodyState extends ConsumerState<_DriverBody> {
     );
   }
 
-  Widget _ready(DriverState state) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Text(
-        'Choose a route, then start sharing the bus location.',
-        style: CtmsText.ui(context, 15).copyWith(color: context.ctms.muted),
-      ),
-      const SizedBox(height: 24),
-      DropdownButtonFormField<String?>(
-        initialValue: _routeId,
-        decoration: const InputDecoration(labelText: 'Route'),
-        hint: const Text('Default route'),
-        items: [
-          const DropdownMenuItem(value: null, child: Text('Use default route')),
-          for (final route in state.routes)
-            DropdownMenuItem(value: route.id, child: Text(route.name)),
-        ],
-        onChanged: state.busy
-            ? null
-            : (value) => setState(() => _routeId = value),
-      ),
-      const SizedBox(height: 16),
-      SegmentedButton<TripDirection>(
-        segments: [
-          for (final direction in TripDirection.values)
-            ButtonSegment(
-              value: direction,
-              label: Text(direction.label),
-              icon: Icon(
-                direction == TripDirection.toCampus
-                    ? Icons.school_outlined
-                    : Icons.home_outlined,
-              ),
-            ),
-        ],
-        selected: {_direction},
-        onSelectionChanged: state.busy
-            ? null
-            : (value) => setState(() => _direction = value.first),
-      ),
-      const SizedBox(height: 24),
-      SizedBox(
-        height: 56,
-        child: FilledButton.icon(
-          onPressed: state.busy ? null : _start,
-          icon: const Icon(Icons.play_arrow),
-          label: Text(state.busy ? 'Starting journey...' : 'Start Journey'),
+  /// The route is the one the admin set on the bus; the driver only picks the
+  /// direction. Without a bus or route there is nothing to start.
+  Widget _ready(DriverState state) {
+    final c = context.ctms;
+    final profile = state.profile;
+    final routeId = profile?.bus?.defaultRouteId;
+    final blocker = profile == null
+        ? null
+        : profile.bus == null
+        ? 'No bus is linked to your account. Contact the transport admin.'
+        : routeId == null
+        ? 'No route is assigned to your bus. Contact the transport admin.'
+        : null;
+    final detail = routeId == null
+        ? null
+        : ref.watch(driverRouteProvider(routeId)).value;
+    String? routeName;
+    for (final route in state.routes) {
+      if (route.id == routeId) routeName = route.name;
+    }
+    routeName ??= detail?.name;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Choose the direction, then start sharing the bus location.',
+          style: CtmsText.ui(context, 15).copyWith(color: c.muted),
         ),
-      ),
-    ],
-  );
+        const SizedBox(height: 24),
+        Container(
+          key: const Key('assigned-route'),
+          width: double.infinity,
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: c.surface,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: blocker == null ? c.border : c.breakdown),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                blocker == null ? Icons.route_outlined : Icons.block,
+                color: blocker == null ? c.olive : c.breakdown,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'ASSIGNED ROUTE',
+                      style: CtmsText.ui(
+                        context,
+                        12,
+                        FontWeight.w600,
+                      ).copyWith(color: c.muted, letterSpacing: 0.4),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      blocker ??
+                          (routeName == null
+                              ? 'Your bus\'s route'
+                              : directionalRouteName(
+                                  name: routeName,
+                                  direction: _direction,
+                                  stops: detail?.stops,
+                                )),
+                      key: const Key('assigned-route-name'),
+                      style: CtmsText.ui(context, 16, FontWeight.w600),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        SegmentedButton<TripDirection>(
+          segments: [
+            for (final direction in TripDirection.values)
+              ButtonSegment(
+                value: direction,
+                label: Text(direction.label),
+                icon: Icon(
+                  direction == TripDirection.toCampus
+                      ? Icons.school_outlined
+                      : Icons.home_outlined,
+                ),
+              ),
+          ],
+          selected: {_direction},
+          onSelectionChanged: state.busy
+              ? null
+              : (value) => setState(() => _direction = value.first),
+        ),
+        const SizedBox(height: 24),
+        SizedBox(
+          height: 56,
+          child: FilledButton.icon(
+            onPressed: state.busy || blocker != null ? null : _start,
+            icon: const Icon(Icons.play_arrow),
+            label: Text(state.busy ? 'Starting journey...' : 'Start Journey'),
+          ),
+        ),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -408,7 +466,12 @@ class _DriverBodyState extends ConsumerState<_DriverBody> {
                 eyebrow: trip == null
                     ? 'READY TO DRIVE'
                     : busEyebrow(trip.busLabel),
-                title: trip?.routeName ?? 'My trip',
+                title: trip == null
+                    ? 'My trip'
+                    : driverRouteTitle(
+                        trip,
+                        ref.watch(driverRouteProvider(trip.routeId)).value,
+                      ),
                 onProfile: () => Navigator.of(context).push(
                   MaterialPageRoute<void>(
                     builder: (_) => const DriverProfileScreen(),
@@ -416,6 +479,7 @@ class _DriverBodyState extends ConsumerState<_DriverBody> {
                 ),
               ),
               const SizedBox(height: 20),
+              const LocationBanner(),
               if (state.error != null)
                 _ErrorBanner(message: state.error!.userMessage),
               if (state.loading)
@@ -490,12 +554,6 @@ class JourneySummaryDialog extends StatelessWidget {
     );
   }
 }
-
-String _statusText(TripStatus status) => switch (status) {
-  TripStatus.onTime => 'On time',
-  TripStatus.delayed => 'Delayed',
-  TripStatus.breakdown => 'Breakdown',
-};
 
 /// Pickups tile. Owns the 15 s refresh and the `pickup_nearby` push listener so
 /// the alert still shows while the list sheet is closed.
@@ -595,10 +653,11 @@ class _WaitingStudentsList extends ConsumerWidget {
             height: 180,
             child: TransitMapPreview(
               title: 'Waiting students',
+              legend: true,
               data: TransitMapData(
-                stops: [
+                pickups: [
                   for (final student in students)
-                    TransitMapStop(
+                    TransitMapPickup(
                       id: student.id,
                       label:
                           student.student?.name ??

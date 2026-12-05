@@ -50,6 +50,17 @@ export interface MyBus {
   driver: { id: string; name: string; phone: string | null; has_photo: boolean } | null;
 }
 
+/** Where and why a bus is standing still; null while it moves. */
+export interface StopReport {
+  started_at: string;
+  reason: string | null;
+  note: string | null;
+  lat: number | null;
+  lng: number | null;
+  nearest_stop_name: string | null;
+  reported_at: string | null;
+}
+
 export interface BusEta {
   bus_id: string;
   trip_id: string;
@@ -57,6 +68,10 @@ export interface BusEta {
   state: "live" | "stopped" | "stale" | "offline" | string;
   status: string;
   note: string | null;
+  /** Seconds since the trip left on time; null when on time. */
+  delay_seconds?: number | null;
+  /** When the trip left on time, so the minutes keep counting. */
+  delayed_since?: string | null;
   passed: boolean;
   eta_seconds: number | null;
   capped: boolean;
@@ -128,6 +143,9 @@ export interface BusFix {
   heading?: number;
   status?: "on_time" | "delayed" | "breakdown" | string;
   note?: string | null;
+  delay_seconds?: number | null;
+  delayed_since?: string | null;
+  stop_report?: StopReport | null;
   state?: "live" | "stale" | "offline" | string;
   last_fix_at?: string;
   recorded_at?: string;

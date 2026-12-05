@@ -7,8 +7,10 @@ import '../../core/ui/maps/transit_map_models.dart';
 import '../../core/ui/polyline.dart';
 import '../../core/ui/theme.dart';
 import '../../core/ui/widgets/live_state_pill.dart';
+import '../../core/ui/widgets/minute_ticker.dart';
 import '../../core/ui/widgets/section_label.dart';
 import '../../core/util/clock_format.dart';
+import '../../core/util/trip_status_text.dart';
 import '../../realtime/live_providers.dart';
 import 'admin_models.dart';
 import 'admin_providers.dart';
@@ -41,26 +43,45 @@ class AttentionItem {
 }
 
 /// Priority order: breakdowns and offline buses, delayed/stale buses,
-/// pending approvals, draft routes.
+/// pending approvals, draft routes. [liveRoutes] (routes with their stops)
+/// name each bus's route the way it is driving; [now] counts the delay.
 List<AttentionItem> buildAttentionItems({
   required StudentSummary? summary,
   required Iterable<LiveBus> buses,
   required Iterable<AdminRoute> routes,
+  Iterable<AdminRoute> liveRoutes = const [],
   int pendingDeregistrations = 0,
+  DateTime? now,
 }) {
+  final at = now ?? DateTime.now();
+  AttentionItem busItem(LiveBus bus, String what, String seen, PillTone tone) {
+    final delay = bus.delayAt(at);
+    final note = bus.note?.trim() ?? '';
+    return AttentionItem(
+      kind: AttentionKind.bus,
+      title:
+          'Bus ${bus.label} $what${delay == null ? '' : ' · ${delayText(delay)}'}',
+      detail:
+          '${note.isEmpty ? '' : '$note · '}$seen · ${busRouteLabel(bus, liveRoutes)}',
+      target: PulseTarget.buses,
+      tone: tone,
+      bus: bus,
+    );
+  }
+
   final urgent = <AttentionItem>[];
   final soft = <AttentionItem>[];
   final sorted = buses.toList()..sort((a, b) => a.label.compareTo(b.label));
   for (final bus in sorted) {
     final seen = 'Last fix ${formatClock(bus.lastFixAt)}';
     if (bus.status == 'breakdown') {
-      urgent.add(_busItem(bus, 'broken down', seen, PillTone.breakdown));
+      urgent.add(busItem(bus, 'broken down', seen, PillTone.breakdown));
     } else if (bus.state == BusState.offline) {
-      urgent.add(_busItem(bus, 'offline', seen, PillTone.breakdown));
+      urgent.add(busItem(bus, 'offline', seen, PillTone.breakdown));
     } else if (bus.status == 'delayed') {
-      soft.add(_busItem(bus, 'delayed', seen, PillTone.delayed));
+      soft.add(busItem(bus, 'delayed', seen, PillTone.delayed));
     } else if (bus.state == BusState.stale) {
-      soft.add(_busItem(bus, 'signal stale', seen, PillTone.stale));
+      soft.add(busItem(bus, 'signal stale', seen, PillTone.stale));
     }
   }
   final pending = summary?.totals.pending ?? 0;
@@ -105,18 +126,6 @@ List<AttentionItem> buildAttentionItems({
       ),
   ];
   return [...urgent, ...soft, ...approvals, ...deregistrations, ...draftItems];
-}
-
-AttentionItem _busItem(LiveBus bus, String what, String seen, PillTone tone) {
-  final note = bus.note?.trim() ?? '';
-  return AttentionItem(
-    kind: AttentionKind.bus,
-    title: 'Bus ${bus.label} $what',
-    detail: '${note.isEmpty ? '' : '$note · '}$seen · ${bus.routeName}',
-    target: PulseTarget.buses,
-    tone: tone,
-    bus: bus,
-  );
 }
 
 String _pendingRoutes(StudentSummary summary) {
@@ -423,6 +432,7 @@ class FleetPulse extends ConsumerWidget {
       summary: summary,
       buses: buses,
       routes: allRoutes,
+      liveRoutes: liveRoutes,
       pendingDeregistrations: pendingDeregistrations,
     );
     final data = TransitMapData(
@@ -434,7 +444,7 @@ class FleetPulse extends ConsumerWidget {
             position: MapCoordinate(bus.lat, bus.lng),
             heading: bus.heading,
             detail:
-                '${bus.routeName} · ${bus.state.name} · last seen ${formatClock(bus.lastFixAt)}',
+                '${busRouteLabel(bus, liveRoutes)} · ${bus.state.name} · last seen ${formatClock(bus.lastFixAt)}',
           ),
       ],
       routes: [
@@ -541,7 +551,18 @@ class FleetPulse extends ConsumerWidget {
           if (buses.isNotEmpty) ...[
             const SizedBox(height: 24),
             const _SectionHeader(title: 'Active buses'),
-            for (final bus in buses) _BusRow(bus: bus),
+            MinuteTicker(
+              builder: (context, now) => Column(
+                children: [
+                  for (final bus in buses)
+                    _BusRow(
+                      bus: bus,
+                      routeName: busRouteLabel(bus, liveRoutes),
+                      now: now,
+                    ),
+                ],
+              ),
+            ),
           ],
         ],
       ),
@@ -685,9 +706,15 @@ class _QueuePanel extends StatelessWidget {
 }
 
 class _BusRow extends StatelessWidget {
-  const _BusRow({required this.bus});
+  const _BusRow({
+    required this.bus,
+    required this.routeName,
+    required this.now,
+  });
 
   final LiveBus bus;
+  final String routeName;
+  final DateTime now;
 
   @override
   Widget build(BuildContext context) {
@@ -699,7 +726,11 @@ class _BusRow extends StatelessWidget {
         : bus.state == BusState.stale
         ? PillTone.stale
         : PillTone.live;
-    final label = tone == PillTone.live ? 'On time' : _toneLabel(bus, tone);
+    final label = switch (tone) {
+      PillTone.breakdown when bus.status != 'breakdown' => 'Offline',
+      PillTone.stale => 'Stale',
+      _ => statusWithDelay(bus.status, bus.delayAt(now)),
+    };
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(14),
@@ -720,7 +751,7 @@ class _BusRow extends StatelessWidget {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  '${bus.routeName}'
+                  '$routeName'
                   '${bus.note == null ? '' : ' · ${bus.note}'}',
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
@@ -739,13 +770,6 @@ class _BusRow extends StatelessWidget {
       ),
     );
   }
-
-  String _toneLabel(LiveBus bus, PillTone tone) => switch (tone) {
-    PillTone.breakdown => bus.status == 'breakdown' ? 'Breakdown' : 'Offline',
-    PillTone.delayed => 'Delayed',
-    PillTone.stale => 'Stale',
-    PillTone.live => 'On time',
-  };
 }
 
 class _Avatar extends StatelessWidget {

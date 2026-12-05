@@ -76,6 +76,20 @@ class TransitMapStop {
   final String? routeId;
 }
 
+/// A student's pickup pin (a waiting student on the driver map, or the
+/// student's own pin). Drawn in the student colour, apart from route stops.
+class TransitMapPickup {
+  const TransitMapPickup({
+    required this.id,
+    required this.label,
+    required this.position,
+  });
+
+  final String id;
+  final String label;
+  final MapCoordinate position;
+}
+
 /// A route can carry an encoded path plus its ordered stops, or stops alone.
 class TransitMapRoute {
   const TransitMapRoute({
@@ -99,11 +113,16 @@ class TransitMapData {
     this.buses = const [],
     this.routes = const [],
     this.stops = const [],
+    this.pickups = const [],
   });
 
   final List<TransitMapBus> buses;
   final List<TransitMapRoute> routes;
   final List<TransitMapStop> stops;
+  final List<TransitMapPickup> pickups;
+
+  bool get hasStops =>
+      stops.isNotEmpty || routes.any((route) => route.stops.isNotEmpty);
 
   /// Changes only when the shape of the map changes (routes, stops, which buses
   /// exist), never when a bus merely moves. Used to refit the camera without
@@ -113,6 +132,7 @@ class TransitMapData {
       '${route.id}:${route.points.length}:${route.stops.length}',
     's${stops.length}',
     for (final bus in buses) bus.id,
+    'p${pickups.length}',
   ].join('|');
 
   List<MapCoordinate> get cameraPoints => [
@@ -120,6 +140,7 @@ class TransitMapData {
     for (final route in routes) ...route.points,
     for (final route in routes) ...route.stops.map((stop) => stop.position),
     ...stops.map((stop) => stop.position),
+    ...pickups.map((pickup) => pickup.position),
   ];
 }
 
