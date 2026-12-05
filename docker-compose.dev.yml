@@ -38,6 +38,7 @@ services:
       - ./supabase/migrations/0011_identity_card.sql:/docker-entrypoint-initdb.d/11_identity_card.sql:ro
       - ./supabase/migrations/0012_stop_alerts_pickup_decisions.sql:/docker-entrypoint-initdb.d/12_stop_alerts_pickup_decisions.sql:ro
       - ./supabase/migrations/0013_delay_stop_report_pickup_seen.sql:/docker-entrypoint-initdb.d/13_delay_stop_report_pickup_seen.sql:ro
+      - ./supabase/migrations/0014_route_guide_polyline.sql:/docker-entrypoint-initdb.d/14_route_guide_polyline.sql:ro
       # Creates ctms_test and applies the same files (reads /ctms/migrations).
       - ./supabase/docker/04_test_db.sql:/docker-entrypoint-initdb.d/04_test_db.sql:ro
       - ./supabase/migrations:/ctms/migrations:ro

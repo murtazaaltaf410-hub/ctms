@@ -2,13 +2,16 @@
 
 Public (any signed-in user): GET /routes, GET /routes/{id}.
 Admin: GET/POST /admin/routes, GET (extension)/PATCH /admin/routes/{id}, POST /admin/routes/{id}/stops,
-PATCH /admin/stops/{id}.
+PATCH /admin/stops/{id}. Route search (extension): GET /admin/places/search, POST /admin/routes/suggest.
 
 * Changing a route's stops regenerates the polyline once (Routes API, ADR-8). If that fails the
   route is saved as a draft and the response is 422 POLYLINE_FAILED with the saved route in a
   `route` field next to `error` (U7, TC16). A route cannot be set active without a polyline.
 * Deactivating a route or stop while an active trip uses the route -> 409 IN_USE (U6, TC17).
   Other edits apply from the next trip; responses carry `warning` while a trip is running.
+* Route search: the admin finds a start and an end place (Places API New), asks for the road routes
+  between them (Routes API alternatives) and creates the route with the chosen one as
+  `guide_polyline`; stop edits then keep that road while the stops stay on it (service.py).
 """
 
 from __future__ import annotations
@@ -17,7 +20,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 import asyncpg
-from fastapi import APIRouter, Depends, Request, status
+from fastapi import APIRouter, Depends, Query, Request, status
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 from pydantic import Field
@@ -26,7 +29,8 @@ from app.audit import write_audit
 from app.db import Conn
 from app.deps import AuthUser, CurrentUser, require_role
 from app.errors import InUse, NotFound, PolylineFailed, ValidationFailed, error_body
-from app.integrations.routes_api import RouteProvider, get_route_provider
+from app.integrations.places_api import PlacesApiError, PlacesProvider, get_places_provider
+from app.integrations.routes_api import RouteProvider, RoutesApiError, get_route_provider
 from app.modules.admin.common import (
     ROUTE_IN_USE_WARNING,
     AdminUser,
@@ -37,13 +41,16 @@ from app.modules.admin.common import (
     paginate,
     route_has_active_trip,
 )
+from app.modules.routes.geo import decode_polyline
 from app.modules.routes.service import active_stops, place, regenerate_polyline, renumber_stops
+from app.ratelimit import rate_limit
 from app.schemas import ApiModel, UtcDateTime
 
 public_router = APIRouter(prefix="/routes", tags=["routes"])
 admin_router = APIRouter(tags=["admin: routes"])
 
 Provider = Annotated[RouteProvider, Depends(get_route_provider)]
+Places = Annotated[PlacesProvider, Depends(get_places_provider)]
 Driver = Annotated[CurrentUser, Depends(require_role("driver"))]
 
 
@@ -122,6 +129,45 @@ class RouteIn(ApiModel):
     name: str = Field(min_length=1, max_length=120)
     active: bool = True
     stops: list[NewStopIn] = Field(default_factory=list, description="Optional ordered stops (extension)")
+    guide_polyline: str | None = Field(
+        default=None, min_length=2, max_length=100_000,
+        description="Extension: a suggestion's `polyline`; the route keeps this road while its stops lie on it",
+    )
+
+
+class LatLngIn(ApiModel):
+    lat: float = Field(ge=-90, le=90)
+    lng: float = Field(ge=-180, le=180)
+
+
+class SuggestIn(ApiModel):
+    origin: LatLngIn
+    destination: LatLngIn
+    intermediates: list[LatLngIn] = Field(
+        default_factory=list, description="Pass-through points; Google returns no alternatives when any are given")
+
+
+class SuggestedRouteOut(ApiModel):
+    polyline: str = Field(description="Google encoded polyline (precision 1e5)")
+    distance_m: float | None
+    duration_s: int | None
+    description: str | None
+
+
+class SuggestedRoutePage(ApiModel):
+    items: list[SuggestedRouteOut]
+
+
+class PlaceOut(ApiModel):
+    name: str
+    address: str | None
+    lat: float
+    lng: float
+    place_id: str
+
+
+class PlacePage(ApiModel):
+    items: list[PlaceOut]
 
 
 class RoutePatch(ApiModel):
@@ -159,6 +205,12 @@ def _max_stops(request: Request) -> int:
     return request.app.state.config.routes_api_max_intermediates + 2
 
 
+async def _regenerate(request: Request, con: asyncpg.Connection, provider: RouteProvider, route_id: UUID,
+                      user: CurrentUser) -> str | None:
+    return await regenerate_polyline(con, provider, route_id, actor_id=user.id,
+                                     guide_max_offset_m=request.app.state.config.route_guide_max_offset_m)
+
+
 async def _lock_route(con: asyncpg.Connection, route_id: UUID) -> asyncpg.Record:
     row = await con.fetchrow("select id, active, status, polyline from public.routes where id = $1 for update",
                              route_id)
@@ -168,6 +220,7 @@ async def _lock_route(con: asyncpg.Connection, route_id: UUID) -> asyncpg.Record
 
 
 _POLYLINE_FAILED_RESPONSE = {422: {"description": "POLYLINE_FAILED: `error` plus the saved draft in `route`"}}
+_MAPS_RATE_LIMIT = [rate_limit("admin_maps", per="user", limit_key="rate_admin_maps_per_user")]
 
 
 # --- Public ----------------------------------------------------------------------------------------
@@ -257,22 +310,30 @@ async def create_route(body: RouteIn, request: Request, user: AdminUser, con: Co
                        provider: Provider) -> JSONResponse:
     if len(body.stops) > _max_stops(request):
         raise ValidationFailed(f"stops: at most {_max_stops(request)} stops per route")
+    if body.guide_polyline is not None:
+        try:
+            if len(decode_polyline(body.guide_polyline)) < 2:
+                raise ValueError("too few points")
+        except ValueError as exc:
+            raise ValidationFailed("guide_polyline: not an encoded polyline of 2 or more points") from exc
     async with con.transaction():
-        route_id = await con.fetchval("insert into public.routes (name, active) values ($1, $2) returning id",
-                                      body.name, body.active)
+        route_id = await con.fetchval(
+            "insert into public.routes (name, active, guide_polyline) values ($1, $2, $3) returning id",
+            body.name, body.active, body.guide_polyline)
         for seq, stop in enumerate(body.stops, start=1):
             await con.execute(
                 "insert into public.stops (route_id, name, lat, lng, sequence) values ($1, $2, $3, $4, $5)",
                 route_id, stop.name, stop.lat, stop.lng, seq,
             )
         await write_audit(con, actor_id=user.id, action="route.create", target_type="route", target_id=route_id,
-                          meta={"stops": len(body.stops), "active": body.active})
-    error = await regenerate_polyline(con, provider, route_id, actor_id=user.id) if body.stops else None
+                          meta={"stops": len(body.stops), "active": body.active,
+                                "guided": body.guide_polyline is not None})
+    error = await _regenerate(request, con, provider, route_id, user) if body.stops else None
     return await _result(con, route_id, error, status.HTTP_201_CREATED)
 
 
 @admin_router.patch("/admin/routes/{route_id}", response_model=RouteAdminOut, responses=_POLYLINE_FAILED_RESPONSE)
-async def update_route(route_id: UUID, body: RoutePatch, user: AdminUser, con: Conn,
+async def update_route(route_id: UUID, body: RoutePatch, request: Request, user: AdminUser, con: Conn,
                        provider: Provider) -> JSONResponse:
     changes = {k: getattr(body, k) for k in body.model_fields_set if k != "regenerate"}
     for key in ("name", "active", "status"):
@@ -300,7 +361,7 @@ async def update_route(route_id: UUID, body: RoutePatch, user: AdminUser, con: C
                 meta["cleared_default_on_buses"] = len(cleared)
             await write_audit(con, actor_id=user.id, action="route.update", target_type="route",
                               target_id=route_id, meta=meta)
-    error = await regenerate_polyline(con, provider, route_id, actor_id=user.id) if body.regenerate else None
+    error = await _regenerate(request, con, provider, route_id, user) if body.regenerate else None
     return await _result(con, route_id, error)
 
 
@@ -324,12 +385,12 @@ async def add_stop(route_id: UUID, body: StopIn, request: Request, user: AdminUs
             await renumber_stops(con, route_id, place([s["id"] for s in stops], stop_id, body.sequence))
         await write_audit(con, actor_id=user.id, action="stop.create", target_type="stop", target_id=stop_id,
                           meta={"route_id": str(route_id)})
-    error = await regenerate_polyline(con, provider, route_id, actor_id=user.id)
+    error = await _regenerate(request, con, provider, route_id, user)
     return await _result(con, route_id, error, status.HTTP_201_CREATED)
 
 
 @admin_router.patch("/admin/stops/{stop_id}", response_model=RouteAdminOut, responses=_POLYLINE_FAILED_RESPONSE)
-async def update_stop(stop_id: UUID, body: StopPatch, user: AdminUser, con: Conn,
+async def update_stop(stop_id: UUID, body: StopPatch, request: Request, user: AdminUser, con: Conn,
                       provider: Provider) -> JSONResponse:
     """Edit a stop; moving, reordering or removing it regenerates the polyline once. Returns the route."""
     changes = {k: getattr(body, k) for k in body.model_fields_set}
@@ -365,5 +426,47 @@ async def update_stop(stop_id: UUID, body: StopPatch, user: AdminUser, con: Conn
                               meta=meta)
     error = None
     if changes.keys() & {"lat", "lng", "sequence", "active"}:
-        error = await regenerate_polyline(con, provider, route_id, actor_id=user.id)
+        error = await _regenerate(request, con, provider, route_id, user)
     return await _result(con, route_id, error)
+
+
+# --- Admin route search (extension) ----------------------------------------------------------------
+
+@admin_router.get("/admin/places/search", response_model=PlacePage, dependencies=_MAPS_RATE_LIMIT,
+                  responses={422: {"description": "POLYLINE_FAILED: the place search failed upstream"}})
+async def search_places(request: Request, user: AdminUser, con: Conn, places: Places,
+                        q: Annotated[str, Query(min_length=2, max_length=200)]) -> PlacePage:
+    """Places for the route designer's From/To fields, biased to the campus point (else config)."""
+    config = request.app.state.config
+    store = request.app.state.settings_store
+    lat, lng = await store.get("campus_lat", con), await store.get("campus_lng", con)
+    if lat is None or lng is None:
+        lat, lng = config.places_bias_lat, config.places_bias_lng
+    try:
+        found = await places.search(q.strip(), bias=(lat, lng, config.places_bias_radius_m))
+    except PlacesApiError as exc:
+        raise PolylineFailed(exc.message) from exc
+    return PlacePage(items=[PlaceOut(name=p.name, address=p.address, lat=p.lat, lng=p.lng, place_id=p.place_id)
+                            for p in found])
+
+
+@admin_router.post("/admin/routes/suggest", response_model=SuggestedRoutePage, dependencies=_MAPS_RATE_LIMIT,
+                   responses={422: {"description": "POLYLINE_FAILED: no road route could be suggested"}})
+async def suggest_routes(body: SuggestIn, request: Request, user: AdminUser,
+                         provider: Provider) -> SuggestedRoutePage:
+    """Road routes from `origin` to `destination`: Google's default route first, then up to three
+    alternatives (only without `intermediates`). Nothing is saved; send the chosen `polyline` as
+    `guide_polyline` when creating the route."""
+    max_intermediates = request.app.state.config.routes_api_max_intermediates
+    if len(body.intermediates) > max_intermediates:
+        raise ValidationFailed(f"intermediates: at most {max_intermediates} points")
+    points = [(p.lat, p.lng) for p in (body.origin, *body.intermediates, body.destination)]
+    try:
+        suggestions = await provider.suggest_routes(points)
+    except RoutesApiError as exc:
+        raise PolylineFailed(exc.message) from exc
+    return SuggestedRoutePage(items=[
+        SuggestedRouteOut(polyline=r.encoded_polyline, distance_m=r.distance_m, duration_s=r.duration_s,
+                          description=r.description)
+        for r in suggestions
+    ])

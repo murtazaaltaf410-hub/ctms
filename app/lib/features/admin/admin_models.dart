@@ -215,6 +215,47 @@ class AdminStop {
   final double lat, lng;
 }
 
+/// One `GET /admin/places/search` result (Google Places, via the server).
+class PlaceResult {
+  const PlaceResult({
+    required this.name,
+    this.address,
+    required this.lat,
+    required this.lng,
+    required this.placeId,
+  });
+  factory PlaceResult.fromJson(Json j) => PlaceResult(
+    name: j['name'] as String,
+    address: j['address'] as String?,
+    lat: toDouble(j['lat']),
+    lng: toDouble(j['lng']),
+    placeId: j['place_id'] as String,
+  );
+  final String name, placeId;
+  final String? address;
+  final double lat, lng;
+}
+
+/// One `POST /admin/routes/suggest` road route; [polyline] is Google-encoded.
+class RouteSuggestion {
+  const RouteSuggestion({
+    required this.polyline,
+    this.distanceM,
+    this.durationS,
+    this.description,
+  });
+  factory RouteSuggestion.fromJson(Json j) => RouteSuggestion(
+    polyline: j['polyline'] as String,
+    distanceM: j['distance_m'] == null ? null : toDouble(j['distance_m']),
+    durationS: (j['duration_s'] as num?)?.toInt(),
+    description: j['description'] as String?,
+  );
+  final String polyline;
+  final double? distanceM;
+  final int? durationS;
+  final String? description;
+}
+
 class AdminSchedule {
   const AdminSchedule({
     required this.id,

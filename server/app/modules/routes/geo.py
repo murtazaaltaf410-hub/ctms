@@ -84,9 +84,15 @@ def _project_on_segment(p: LatLng, a: LatLng, b: LatLng) -> tuple[float, float]:
 
 def project_stops(points: Sequence[LatLng], cum: Sequence[float], stops: Sequence[LatLng]) -> list[float]:
     """Distance along the polyline of each stop, searching forward only so the order is kept."""
+    return [along for along, _ in project_stops_with_offsets(points, cum, stops)]
+
+
+def project_stops_with_offsets(points: Sequence[LatLng], cum: Sequence[float],
+                               stops: Sequence[LatLng]) -> list[tuple[float, float]]:
+    """(distance along, distance off the line) per stop, searching forward only so the order is kept."""
     if len(points) < 2:
-        return [0.0 for _ in stops]
-    result: list[float] = []
+        return [(0.0, math.inf) for _ in stops]
+    result: list[tuple[float, float]] = []
     start = 0
     for stop in stops:
         best = (math.inf, start, 0.0)
@@ -94,8 +100,30 @@ def project_stops(points: Sequence[LatLng], cum: Sequence[float], stops: Sequenc
             dist, t = _project_on_segment(stop, points[i], points[i + 1])
             if dist < best[0]:
                 best = (dist, i, t)
-        _, seg, t = best
+        offset, seg, t = best
         along = cum[seg] + t * (cum[seg + 1] - cum[seg])
-        result.append(max(along, result[-1]) if result else along)
+        result.append((max(along, result[-1][0]) if result else along, offset))
         start = seg
     return result
+
+
+def _point_at(points: Sequence[LatLng], cum: Sequence[float], along: float) -> tuple[LatLng, int]:
+    """The point `along` metres down the polyline and the index of the segment it lies on."""
+    for i in range(len(points) - 1):
+        if cum[i + 1] >= along:
+            span = cum[i + 1] - cum[i]
+            t = 0.0 if span == 0 else (along - cum[i]) / span
+            a, b = points[i], points[i + 1]
+            return (a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])), i
+    return points[-1], len(points) - 2
+
+
+def slice_polyline(points: Sequence[LatLng], cum: Sequence[float], start_m: float, end_m: float) -> list[LatLng]:
+    """The part of the polyline between `start_m` and `end_m` metres along it (start < end)."""
+    first, i = _point_at(points, cum, start_m)
+    last, j = _point_at(points, cum, end_m)
+    sliced: list[LatLng] = []
+    for point in (first, *points[i + 1:j + 1], last):
+        if not sliced or point != sliced[-1]:
+            sliced.append(point)
+    return sliced

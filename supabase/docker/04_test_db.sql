@@ -21,3 +21,4 @@ set ctms.seed_demo = 'off';
 \i /ctms/migrations/0011_identity_card.sql
 \i /ctms/migrations/0012_stop_alerts_pickup_decisions.sql
 \i /ctms/migrations/0013_delay_stop_report_pickup_seen.sql
+\i /ctms/migrations/0014_route_guide_polyline.sql

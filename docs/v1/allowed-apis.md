@@ -143,6 +143,25 @@ context7 has no index for the Routes API. The searches tried were "Google Maps R
 | Client | `httpx.AsyncClient(timeout=…, transport=…)`, then `.post(url, json=, headers=)`. Tests use `httpx.MockTransport`. Exceptions: `httpx.TimeoutException`, `httpx.HTTPError` | httpx (already in the stack) |
 | Code | `server/app/integrations/routes_api.py` (`GoogleRoutesClient`, `FakeRouteProvider`). The polyline codec is in `server/app/modules/routes/geo.py` (to switch to `app/geo` once P3 lands it) | |
 
+### Added for admin route search: Routes API alternatives — ctx7: `/websites/developers_google_maps_routes` (2026-12-05)
+
+| API | Usage | Source |
+|---|---|---|
+| Alternatives | Same `computeRoutes` call with `computeAlternativeRoutes: true`. Returns the default route plus up to three alternatives. **No alternatives are returned when the request has `intermediates`** | developers.google.com/maps/documentation/routes/alternative-routes; REST reference `computeAlternativeRoutes` |
+| Field mask | `routes.polyline.encodedPolyline,routes.distanceMeters,routes.duration,routes.description,routes.routeLabels` | alternative-routes; REST reference `Route` |
+| Response | `duration` is a string such as `"5309s"`. `description` ("A description of the route") may be absent. `routeLabels` is `DEFAULT_ROUTE` or `DEFAULT_ROUTE_ALTERNATE` | alternative-routes; REST reference `Route` |
+| Code | `GoogleRoutesClient.suggest_routes`, `SUGGEST_FIELD_MASK` in `server/app/integrations/routes_api.py`. `compute_route` (FIELD_MASK, `computeAlternativeRoutes: false`) is unchanged | |
+
+### Added for admin route search: Places API (New) Text Search — ctx7: `/websites/developers_google_maps_places_web-service` (2026-12-05)
+
+| API | Usage | Source |
+|---|---|---|
+| Endpoint | `POST https://places.googleapis.com/v1/places:searchText`, JSON body | developers.google.com/maps/documentation/places/web-service/text-search |
+| Headers | `X-Goog-Api-Key: <key>`; `X-Goog-FieldMask: places.id,places.displayName,places.formattedAddress,places.location` (required) | text-search |
+| Body | `{"textQuery": str, "pageSize": 1..20, "locationBias": {"circle": {"center": {"latitude", "longitude"}, "radius": 0.0..50000.0}}}`. `pageSize` replaces the deprecated `maxResultCount`. A location named in `textQuery` overrides `locationBias` | text-search; reference/rest/v1/places/searchText; reference/rest/v1/Circle |
+| Response | `{"places": [{"id", "displayName": {"text", "languageCode"}, "formattedAddress", "location": {"latitude", "longitude"}}]}`; no `places` key = no match. Errors: non-200 with `{"error": {"message"}}` | text-search |
+| Code | `server/app/integrations/places_api.py` (`GooglePlacesClient`, `FakePlacesProvider`). Key: `GOOGLE_PLACES_KEY`, falling back to `GOOGLE_DIRECTIONS_KEY`. The GCP project must enable **Places API (New)** | |
+
 ## App (Flutter, Dart)
 
 ### google_sign_in **v7.x** — ctx7: `/websites/pub_dev_packages_google_sign_in`, `/websites/pub_dev_google_sign_in`
@@ -192,6 +211,7 @@ context7 has no index for the Routes API. The searches tried were "Google Maps R
 | Android key | `<meta-data android:name="com.google.android.geo.API_KEY" android:value="${MAPS_API_KEY}"/>` via gradle manifestPlaceholders per flavor. **UNCONFIRMED** in this ctx7 session (standard README setup) | — |
 | Admin route editor | `GoogleMap(onTap: (LatLng p) {...}, mapType: MapType.hybrid \| MapType.normal, myLocationButtonEnabled: false)`; `Marker(draggable: true, onDragEnd: (LatLng p) {...}, infoWindow: InfoWindow(title:, snippet:, onTap:))`; `Polyline(patterns: [PatternItem.dash(16), PatternItem.gap(10)])` | GoogleMap-class.html, Marker-class.html |
 | Transit map (live, styled) | `BitmapDescriptor.bytes(png, width: dp, height: dp)` (PNG rendered at devicePixelRatio, declared at logical size); `Marker(anchor: Offset(.5,.5), flat: true, rotation:, zIndexInt:, visible:)`; `Polyline(startCap: Cap.roundCap, endCap: Cap.roundCap, jointType: JointType.round, zIndex:)`; `GoogleMap(style: json, padding: EdgeInsets, onCameraMoveStarted:, mapToolbarEnabled:, zoomControlsEnabled:)`; `CameraUpdate.newLatLng / newLatLngZoom / newLatLngBounds` | BitmapDescriptor-class.html, Marker-class.html, Polyline-class.html, GoogleMap-class.html |
+| Route search (admin) | `Polyline(consumeTapEvents: true, onTap: VoidCallback, width:, zIndex:)`; `CameraUpdate.newLatLngBounds(LatLngBounds(southwest:, northeast:), padding)`; `CameraUpdate.newLatLng(..)` (ctx7 `/websites/pub_dev_google_maps_flutter`, 2026-12-05) | Polyline-class.html, CameraUpdate-class.html, LatLngBounds-class.html |
 | Marker animation | No built-in tween. Interpolate the `LatLng` in an `AnimationController` and rebuild the marker set | (design note) |
 
 ### geolocator — ctx7: `/baseflow/flutter-geolocator`

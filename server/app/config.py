@@ -33,6 +33,8 @@ class Settings(BaseSettings):
     google_oauth_client_ids: list[str] = []
     fcm_credentials: str | None = None
     google_directions_key: str | None = None
+    # Places API (New) key for the admin place search; None = use GOOGLE_DIRECTIONS_KEY.
+    google_places_key: str | None = None
     seed_admin_email: str | None = None
 
     # --- Server wiring --------------------------------------------------------
@@ -65,6 +67,20 @@ class Settings(BaseSettings):
     routes_api_url: str = "https://routes.googleapis.com/directions/v2:computeRoutes"
     routes_api_timeout_s: float = 10
     routes_api_max_intermediates: int = 25  # Routes API limit -> at most 27 stops per route
+    # A route created from a suggestion keeps that road (routes.guide_polyline, migration 0014) while
+    # every stop lies within this distance of it, in order; otherwise it is routed through the stops.
+    route_guide_max_offset_m: float = 75
+
+    # --- Admin route search: Places API (New) Text Search ---------------------------
+    places_api_url: str = "https://places.googleapis.com/v1/places:searchText"
+    places_api_timeout_s: float = 10
+    places_page_size: int = 8                # Google allows 1..20
+    # Results are biased to the campus point (settings campus_lat/lng) or, while that is unset, here.
+    places_bias_lat: float = 34.1287         # University of Kashmir, North Campus
+    places_bias_lng: float = 74.8375
+    places_bias_radius_m: float = 30000      # Google allows 0..50000
+    rate_admin_maps_per_user: int = 30       # place searches + route suggestions (Google is billed per call)
+    rate_admin_maps_per_user_window_s: int = 60
     admin_list_limit_default: int = 50      # API spec: ?limit default 50, max 200
     admin_list_limit_max: int = 200
     report_csv_max_rows: int = 10000

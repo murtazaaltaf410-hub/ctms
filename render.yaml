@@ -58,6 +58,8 @@ services:
         sync: false
       - key: GOOGLE_DIRECTIONS_KEY # Routes API key, server only, no Android restriction
         sync: false
+      - key: GOOGLE_PLACES_KEY # optional: Places API (New) key for admin route search; unset = GOOGLE_DIRECTIONS_KEY
+        sync: false
       - key: SEED_ADMIN_EMAIL
         sync: false
       # --- optional ---

@@ -183,15 +183,50 @@ class AdminRepository {
     return body['temporary_password'] as String;
   }
 
+  /// [guidePolyline] is the chosen [RouteSuggestion.polyline]; the server
+  /// keeps that road while the stops lie on it.
   Future<AdminRoute> createRoute({
     required String name,
     required List<Map<String, Object>> stops,
+    String? guidePolyline,
   }) async => AdminRoute.fromJson(
     await _api.post(
       'admin/routes',
-      body: {'name': name, 'active': true, 'stops': stops},
+      body: {
+        'name': name,
+        'active': true,
+        'stops': stops,
+        'guide_polyline': ?guidePolyline,
+      },
     ) as Json,
   );
+
+  /// Places for the route designer's From/To search (biased to the campus).
+  Future<List<PlaceResult>> searchPlaces(String query) =>
+      _page('admin/places/search', PlaceResult.fromJson, query: {'q': query});
+
+  /// Road routes from [origin] to [destination]: the default first, then
+  /// Google's alternatives (none when [intermediates] are given).
+  Future<List<RouteSuggestion>> suggestRoutes({
+    required ({double lat, double lng}) origin,
+    required ({double lat, double lng}) destination,
+    List<({double lat, double lng})> intermediates = const [],
+  }) async {
+    Json point(({double lat, double lng}) p) => {'lat': p.lat, 'lng': p.lng};
+    final body = await _api.post(
+      'admin/routes/suggest',
+      body: {
+        'origin': point(origin),
+        'destination': point(destination),
+        if (intermediates.isNotEmpty)
+          'intermediates': [for (final p in intermediates) point(p)],
+      },
+    ) as Json;
+    return (body['items'] as List)
+        .map((e) => RouteSuggestion.fromJson(e as Json))
+        .toList();
+  }
+
   Future<AdminRoute> retryRoute(String id) async => AdminRoute.fromJson(
     await _api.patch('admin/routes/$id', body: {'regenerate': true}) as Json,
   );

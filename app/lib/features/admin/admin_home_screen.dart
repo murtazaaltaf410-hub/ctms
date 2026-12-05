@@ -1072,6 +1072,7 @@ Future<void> _routeForm(BuildContext context, WidgetRef ref) async {
       builder: (_) => const RouteMapEditor(
         title: 'Create route',
         askName: true,
+        routeSearch: true,
         minStops: 2,
       ),
     ),
@@ -1094,6 +1095,7 @@ Future<void> _routeForm(BuildContext context, WidgetRef ref) async {
                 'lng': stop.position.longitude,
               },
           ],
+          guidePolyline: draft.guidePolyline,
         ),
   );
 }
