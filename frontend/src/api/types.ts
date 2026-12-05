@@ -39,7 +39,81 @@ export interface RouteDto {
   active?: boolean;
   stop_count?: number;
   stops?: Stop[];
-  polyline?: string | { lat: number; lng: number }[];
+  polyline?: string | { lat: number; lng: number }[] | null;
+}
+
+export interface MyBus {
+  bus_id: string;
+  label: string;
+  plate: string;
+  capacity: number | null;
+  driver: { id: string; name: string; phone: string | null; has_photo: boolean } | null;
+}
+
+export interface BusEta {
+  bus_id: string;
+  trip_id: string;
+  label: string;
+  state: "live" | "stopped" | "stale" | "offline" | string;
+  status: string;
+  note: string | null;
+  passed: boolean;
+  eta_seconds: number | null;
+  capped: boolean;
+  distance_m: number | null;
+}
+
+export interface MyEta {
+  target: { type: "pickup" | "first_stop"; lat?: number; lng?: number; label: string | null; stop_id: string | null } | null;
+  etas: BusEta[];
+  next_scheduled: string | null;
+}
+
+export interface BusCard {
+  card_no: string;
+  name: string;
+  enrollment_no: string | null;
+  department: string | null;
+  route_name: string | null;
+  bus_label: string | null;
+  plate: string | null;
+  has_photo: boolean;
+  issued_at: string;
+  valid_until: string;
+  signature: string;
+  qr_payload: string;
+}
+
+export interface Registration {
+  status: "pending" | "approved" | "rejected";
+  full_name: string;
+  phone: string | null;
+  department: string | null;
+  enrollment_no: string | null;
+  home_address: string | null;
+  route_id: string | null;
+  route_name: string | null;
+  requested_bus_label: string | null;
+  claims_registered: boolean;
+  has_photo: boolean;
+  complete: boolean;
+  bus_id: string | null;
+  bus_label: string | null;
+  admin_note: string | null;
+  reviewed_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RegistrationInput {
+  full_name: string;
+  phone: string;
+  department: string;
+  enrollment_no: string;
+  home_address: string;
+  route_id: string;
+  requested_bus_label: string | null;
+  claims_registered: boolean;
 }
 
 export interface BusFix {

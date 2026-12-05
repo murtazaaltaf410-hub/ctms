@@ -50,7 +50,7 @@ async function parseError(res: Response): Promise<ApiError> {
 
 export async function api<T>(path: string, init: RequestInit = {}, retried = false, attempt = 0): Promise<T> {
   const headers = new Headers(init.headers);
-  if (init.body) headers.set("Content-Type", "application/json");
+  if (typeof init.body === "string" && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
   if (access) headers.set("Authorization", `Bearer ${access}`);
   let res: Response;
   try {
@@ -77,6 +77,9 @@ export async function api<T>(path: string, init: RequestInit = {}, retried = fal
 
 export const get = <T,>(p: string) => api<T>(p);
 export const post = <T,>(p: string, body?: unknown) => api<T>(p, { method: "POST", body: body ? JSON.stringify(body) : undefined });
+export const put = <T,>(p: string, body: unknown) => api<T>(p, { method: "PUT", body: JSON.stringify(body) });
+export const putRaw = <T,>(p: string, body: Blob, contentType: "image/jpeg" | "image/png") =>
+  api<T>(p, { method: "PUT", body, headers: { "Content-Type": contentType } });
 
 export async function listAll<T>(path: string): Promise<T[]> {
   const out: T[] = []; let cursor: string | null = null;

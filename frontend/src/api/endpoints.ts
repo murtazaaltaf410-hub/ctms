@@ -18,6 +18,11 @@ export const paths = {
   liveBuses: "/buses/live",
   stopEtas: (id: string) => `/stops/${id}/eta`,
   registration: "/me/registration",
+  registrationPhoto: "/me/registration/photo",
+  consents: "/me/consents",
+  myBus: "/me/bus",
+  myEta: "/me/eta",
+  busCard: "/me/bus-card",
 
   // Admin CRUD & reporting endpoints
   buses: "/admin/buses",

@@ -179,6 +179,9 @@ context7 has no index for the Routes API. The searches tried were "Google Maps R
 - `FirebaseAuth.instance.createUserWithEmailAndPassword(email:, password:)` creates the Firebase account; call `user.sendEmailVerification()` and then sign out. Passwords never reach CTMS FastAPI on this Firebase email path (students and admins); driver passwords are the exception (ADR-10, hashlib.scrypt section below). Source: firebase.google.com/docs/auth/flutter/password-auth
 - `FirebaseAuth.instance.signInWithEmailAndPassword(email:, password:)`, then `user.reload()`, `currentUser.emailVerified`, and `user.getIdToken()` produce the verified Firebase ID token for `POST /auth/firebase`. Source: firebase.google.com/docs/auth/flutter/password-auth and firebase.google.com/docs/auth/admin/verify-id-tokens
 
+### Firebase JavaScript SDK (web email/password)
+- Initialise a single app with `initializeApp({apiKey, authDomain, projectId, appId})`, then use `getAuth(app)`. Sign in with `signInWithEmailAndPassword(auth, email, password)`, reload the user, require `auth.currentUser.emailVerified`, and exchange `await user.getIdToken()` at `POST /auth/firebase`. Source: <https://firebase.google.com/docs/auth/web/password-auth>
+
 ### google_maps_flutter — ctx7: `/websites/pub_dev_google_maps_flutter`
 | API | Usage | Source |
 |---|---|---|
@@ -284,3 +287,9 @@ P7 notes for P8:
 | **image** (new, pure Dart) | `img.decodeImage(bytes)`, `img.bakeOrientation(i)`, `img.copyCrop(i, x:, y:, width:, height:)`, `img.copyResize(i, height: 600, interpolation: img.Interpolation.average)`, `img.encodeJpg(i, quality: q)`; run in `compute` (isolate). Quality is lowered until the JPEG is <= 200 KB | ctx7 `/brendan-duncan/image` (doc/transform.md copyCrop/copyResize/bakeOrientation; doc/formats.md encodeJpg) |
 | **qr_flutter** (new) | `QrImageView(data: qrPayload, version: QrVersions.auto, errorCorrectionLevel: QrErrorCorrectLevel.M, size: ..., backgroundColor: Colors.white, eyeStyle: const QrEyeStyle(color: ...), dataModuleStyle: const QrDataModuleStyle(color: ...))`. `foregroundColor` is deprecated: set colours on `eyeStyle` / `dataModuleStyle` | ctx7 `/theyakka/qr.flutter` (QrImageView constructor) |
 | **url_launcher** (new) | `launchUrl(Uri(scheme: 'tel', path: phone))` for the Call driver button; Android 11+ needs the `tel` `<queries>` intent in `AndroidManifest.xml` (added) | ctx7 `/websites/pub_dev_packages_url_launcher` (Android manifest queries; `_makePhoneCall` example) |
+
+## Student web PWA (React/Vite)
+
+| Package / API | Usage in `frontend/` | Source |
+|---|---|---|
+| **qrcode** | `QRCode.toDataURL(qr_payload, { width: 168, margin: 1, errorCorrectionLevel: "M" })` renders the signed bus-card payload as a local image. The payload is returned by the CTMS API; it is never added to Cache Storage. | **UNCONFIRMED:** https://github.com/soldair/node-qrcode#todataurltext-options-cberror-url |

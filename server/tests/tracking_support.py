@@ -203,8 +203,9 @@ _DISCONNECT = object()
 class FakeWS:
     """Minimal stand-in for starlette's WebSocket as used by `live_ws`."""
 
-    def __init__(self, app) -> None:
+    def __init__(self, app, *, origin: str | None = None) -> None:
         self.app = app
+        self.headers = {} if origin is None else {"origin": origin}
         self.inbox: asyncio.Queue = asyncio.Queue()
         self.sent: list[dict] = []
         self.closed: tuple[int, str | None] | None = None

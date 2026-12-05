@@ -25,6 +25,7 @@ The rewrite plan (phases P0–P10) lives at `~/.claude/plans/i-have-added-the-ad
 
 ```
 server/            FastAPI app (uv, Python 3.12): app/{main,config,db,errors,deps}.py, app/modules/<domain>/, app/live/, app/jobs/; tests/ (pytest)
+frontend/          React/Vite student PWA: talks only to /api/v1 and /api/v1/ws/live; static-shell cache only; drivers remain Android-only
 supabase/migrations/  0001_schema.sql 0002_rls.sql 0003_seed.sql  (user runs in the Supabase SQL editor; Alembic in server/migrations runs the same files)
 app/               Flutter app, one app for all three roles, flavors staging/prod
 docs/v1/           specs + decisions (see above)

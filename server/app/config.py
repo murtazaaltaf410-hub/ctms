@@ -47,7 +47,8 @@ class Settings(BaseSettings):
     refresh_token_ttl_days: int = 30
     settings_cache_ttl_s: float = 30
     log_level: str = "INFO"
-    cors_origins: list[str] = ["http://localhost:5173"]
+    # Vite uses 5173 for `npm run dev` and 4173 for `npm run preview`.
+    cors_origins: list[str] = ["http://localhost:5173", "http://localhost:4173"]
 
     # --- Rate limits (ADR-3) ----------------------------------------------------
     rate_general_per_user: int = 120

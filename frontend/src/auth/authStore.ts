@@ -5,7 +5,7 @@ import type { LoginResponse, User } from "../api/types";
 
 interface AuthState {
   user: User | null; ready: boolean; notice: string | null;
-  init(): Promise<void>; login(identifier: string, password: string): Promise<void>; logout(): Promise<void>;
+  init(): Promise<void>; login(identifier: string, password: string): Promise<void>; googleLogin(idToken: string): Promise<void>; firebaseLogin(idToken: string): Promise<void>; logout(): Promise<void>;
 }
 
 export const useAuth = create<AuthState>((set) => ({
@@ -25,6 +25,14 @@ export const useAuth = create<AuthState>((set) => ({
   },
   async login(identifier, password) {
     const r = await post<LoginResponse>(paths.login, { identifier, password });
+    session.set(r); set({ user: r.user, notice: null });
+  },
+  async googleLogin(idToken) {
+    const r = await post<LoginResponse>(paths.googleLogin, { id_token: idToken });
+    session.set(r); set({ user: r.user, notice: null });
+  },
+  async firebaseLogin(idToken) {
+    const r = await post<LoginResponse>(paths.firebaseLogin, { id_token: idToken });
     session.set(r); set({ user: r.user, notice: null });
   },
   async logout() {

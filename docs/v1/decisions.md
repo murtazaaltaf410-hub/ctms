@@ -238,3 +238,9 @@ Added after the Render pilot started. These go beyond the V1 PRD; no PRD non-goa
 - **moved_at.** Set once per trip when the fix speed or the smoothed speed exceeds `moved_speed_mps` (strictly greater); queued through the live writer (`queue_trip_moved`, `update ... where moved_at is null`, re-queued if the DB is down) and reloaded by `rebuild_live`.
 - **Journey push** is sent inline from `start_trip` (not a trip listener, so a test that replaces the listeners cannot hide it). Recipients are active users with an approved profile and `bus_id` = the trip's bus; zero recipients submits nothing; any failure is logged and the start still returns 201.
 - **Admin settings.** `GET/PUT /admin/settings` now carries `alert_radius_m`, `campus_lat`, `campus_lng`, `campus_radius_m`, `last_stop_radius_m`. PUT is partial; ranges lat -90..90, lng -180..180, radii 20..5000 m (alert radius keeps its own bounds); lat and lng are set together or cleared together with `null` (the `settings` row is deleted). `GET /api/v1/config` exposes `campus_lat`, `campus_lng`, `campus_radius_m` read-only for the map pin.
+
+## ADR-11: Web delivery is a student PWA built in React/Vite (frontend/)
+
+Status: accepted 2026-11-11. iOS students use an installable PWA (no native iOS, no Apple account).
+Drivers stay Android-only; admins use desktop web later. Supersedes the "no web dashboard" non-goal
+for students only. Browser location is foreground-only; pickup alerts stay server-side.

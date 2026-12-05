@@ -89,9 +89,18 @@ def _parse(raw: str) -> dict:
     return msg if isinstance(msg, dict) else {}
 
 
+def origin_allowed(ws: WebSocket) -> bool:
+    """Allow native clients, but require browser origins to be explicitly configured."""
+    origin = ws.headers.get("origin")
+    return origin is None or origin in ws.app.state.config.cors_origins
+
+
 async def live_ws(ws: WebSocket) -> None:
     app = ws.app
     store = app.state.settings_store
+    if not origin_allowed(ws):
+        await _close(ws, 1008, "ORIGIN_NOT_ALLOWED")
+        return
     await ws.accept()
     try:
         raw = await asyncio.wait_for(ws.receive_text(), timeout=float(store.get_cached("ws_auth_timeout_s")))
