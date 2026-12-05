@@ -7,10 +7,13 @@ import 'admin_models.dart';
 /// null when cancelled. Owns its controllers and disposes them in [dispose],
 /// never right after the route is popped.
 class DriverFormScreen extends StatefulWidget {
-  const DriverFormScreen({super.key, this.driver});
+  const DriverFormScreen({super.key, this.driver, this.buses = const []});
 
   /// Null for a new driver.
   final AdminDriver? driver;
+
+  /// Buses the driver can be linked to (one driver per bus).
+  final List<AdminBus> buses;
 
   @override
   State<DriverFormScreen> createState() => _DriverFormScreenState();
@@ -35,6 +38,8 @@ class _DriverFormScreenState extends State<DriverFormScreen> {
   );
   late final _notes = TextEditingController(text: widget.driver?.notes);
   late DateTime? _licenceExpiry = widget.driver?.licenceExpiry;
+  // Start from the current bus: saving null would unlink the driver.
+  late String? _busId = widget.driver?.busId;
   String? _identifierError;
 
   bool get _editing => widget.driver != null;
@@ -106,8 +111,22 @@ class _DriverFormScreenState extends State<DriverFormScreen> {
         emergencyName: _blankToNull(_emergencyName.text),
         emergencyPhone: _blankToNull(_emergencyPhone.text),
         notes: _blankToNull(_notes.text),
+        busId: _busId,
       ),
     );
+  }
+
+  /// Active buses, plus the current one even if it was switched off, so the
+  /// dropdown always holds its value.
+  List<AdminBus> get _busChoices => [
+    for (final bus in widget.buses)
+      if (bus.active || bus.id == widget.driver?.busId) bus,
+  ];
+
+  String _busOption(AdminBus bus) {
+    final other = bus.driverId != null && bus.driverId != widget.driver?.id;
+    return '${bus.label} · ${bus.plate}'
+        '${other ? ' (replaces ${bus.driverName ?? 'its driver'})' : ''}';
   }
 
   @override
@@ -188,6 +207,44 @@ class _DriverFormScreenState extends State<DriverFormScreen> {
                   style: TextStyle(color: theme.colorScheme.error),
                 ),
               ],
+              gap(),
+              Text('Bus', style: theme.textTheme.titleSmall),
+              gap(),
+              DropdownButtonFormField<String?>(
+                key: const Key('driver-bus'),
+                initialValue: _busId,
+                isExpanded: true,
+                decoration: InputDecoration(
+                  labelText: 'Assigned bus',
+                  helperText: _busChoices.isEmpty
+                      ? 'Add a bus first (Buses tab).'
+                      : 'One driver per bus. Picking a bus that has a '
+                            'driver moves that driver off it.',
+                  helperMaxLines: 2,
+                ),
+                items: [
+                  const DropdownMenuItem<String?>(
+                    value: null,
+                    child: Text('No bus'),
+                  ),
+                  // Bus list not loaded: keep the current bus selectable.
+                  if (widget.driver?.busId != null &&
+                      !_busChoices.any((b) => b.id == widget.driver!.busId))
+                    DropdownMenuItem<String?>(
+                      value: widget.driver!.busId,
+                      child: Text(widget.driver!.busLabel ?? 'Current bus'),
+                    ),
+                  for (final bus in _busChoices)
+                    DropdownMenuItem<String?>(
+                      value: bus.id,
+                      child: Text(
+                        _busOption(bus),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                ],
+                onChanged: (id) => setState(() => _busId = id),
+              ),
               gap(),
               Text('Profile', style: theme.textTheme.titleSmall),
               gap(),

@@ -11,6 +11,7 @@ class AdminBus {
     required this.label,
     required this.plate,
     required this.active,
+    this.driverId,
     this.driverName,
     this.defaultRouteId,
     this.capacity,
@@ -21,6 +22,7 @@ class AdminBus {
     label: j['label'] as String,
     plate: j['plate'] as String,
     active: j['active'] as bool,
+    driverId: j['driver_id'] as String?,
     driverName: j['driver_name'] as String?,
     defaultRouteId: j['default_route_id'] as String?,
     capacity: (j['capacity'] as num?)?.toInt(),
@@ -28,7 +30,7 @@ class AdminBus {
   );
   final String id, label, plate;
   final bool active, hasActiveTrip;
-  final String? driverName, defaultRouteId;
+  final String? driverId, driverName, defaultRouteId;
 
   /// Student seats; null = not set.
   final int? capacity;
@@ -109,10 +111,15 @@ class AdminDriverInput {
     this.emergencyName,
     this.emergencyPhone,
     this.notes,
+    this.busId,
   });
 
   final String name;
   final String? userid, email, phone;
+
+  /// The driver's one bus; null = unassigned. Sent on every save, so an edit
+  /// form must start from the driver's current bus or it unlinks them.
+  final String? busId;
   final String? employeeId, licenceNo, address, emergencyName, emergencyPhone;
   final String? notes;
   final DateTime? licenceExpiry;
@@ -129,6 +136,7 @@ class AdminDriverInput {
     'emergency_name': emergencyName,
     'emergency_phone': emergencyPhone,
     'notes': notes,
+    'bus_id': busId,
   };
 }
 

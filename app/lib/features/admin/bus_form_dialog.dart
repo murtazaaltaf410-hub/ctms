@@ -9,10 +9,15 @@ class BusFormResult {
     required this.plate,
     required this.capacity,
     this.routeId,
+    this.driverId,
   });
 
   final String label, plate;
   final String? routeId;
+
+  /// The bus's driver; null = none. Not part of [toPatch]: the server links a
+  /// driver to a bus through `PATCH /admin/drivers/{id}` (`bus_id`).
+  final String? driverId;
 
   /// Student seats; null = not set.
   final int? capacity;
@@ -28,11 +33,17 @@ class BusFormResult {
 
 /// Add or edit a bus. Owns its controllers and disposes them with the dialog.
 class BusFormDialog extends StatefulWidget {
-  const BusFormDialog({super.key, this.bus, this.routes = const []});
+  const BusFormDialog({
+    super.key,
+    this.bus,
+    this.routes = const [],
+    this.drivers = const [],
+  });
 
   /// Null = add a new bus.
   final AdminBus? bus;
   final List<AdminRoute> routes;
+  final List<AdminDriver> drivers;
 
   @override
   State<BusFormDialog> createState() => _BusFormDialogState();
@@ -44,6 +55,7 @@ class _BusFormDialogState extends State<BusFormDialog> {
   late final TextEditingController _plate;
   late final TextEditingController _capacity;
   String? _routeId;
+  String? _driverId;
 
   @override
   void initState() {
@@ -54,6 +66,22 @@ class _BusFormDialogState extends State<BusFormDialog> {
       text: widget.bus?.capacity?.toString() ?? '',
     );
     _routeId = widget.bus?.defaultRouteId;
+    _driverId = widget.bus?.driverId;
+  }
+
+  /// The server links only active drivers to active buses.
+  bool get _canAssign => widget.bus?.active ?? true;
+
+  /// Active drivers, plus the current one so the dropdown holds its value.
+  List<AdminDriver> get _driverChoices => [
+    for (final driver in widget.drivers)
+      if (driver.active || driver.id == widget.bus?.driverId) driver,
+  ];
+
+  String _driverOption(AdminDriver driver) {
+    final other = driver.busId != null && driver.busId != widget.bus?.id;
+    return '${driver.name}'
+        '${other ? ' (moves from ${driver.busLabel ?? 'another bus'})' : ''}';
   }
 
   @override
@@ -82,6 +110,7 @@ class _BusFormDialogState extends State<BusFormDialog> {
         label: _label.text.trim(),
         plate: _plate.text.trim(),
         routeId: _routeId,
+        driverId: _driverId,
         capacity: capacity.isEmpty ? null : int.parse(capacity),
       ),
     );
@@ -142,6 +171,43 @@ class _BusFormDialogState extends State<BusFormDialog> {
                   ),
               ],
               onChanged: (routeId) => setState(() => _routeId = routeId),
+            ),
+            DropdownButtonFormField<String?>(
+              key: const Key('bus-driver'),
+              initialValue: _driverId,
+              isExpanded: true,
+              decoration: InputDecoration(
+                labelText: 'Driver (optional)',
+                helperText: !_canAssign
+                    ? 'Switch the bus on to change its driver.'
+                    : _driverChoices.isEmpty
+                    ? 'Add a driver first (Drivers tab).'
+                    : 'One bus per driver.',
+              ),
+              items: [
+                const DropdownMenuItem<String?>(
+                  value: null,
+                  child: Text('No driver'),
+                ),
+                // Driver list not loaded: keep the current driver selectable.
+                if (widget.bus?.driverId != null &&
+                    !_driverChoices.any((d) => d.id == widget.bus!.driverId))
+                  DropdownMenuItem<String?>(
+                    value: widget.bus!.driverId,
+                    child: Text(widget.bus!.driverName ?? 'Current driver'),
+                  ),
+                for (final driver in _driverChoices)
+                  DropdownMenuItem<String?>(
+                    value: driver.id,
+                    child: Text(
+                      _driverOption(driver),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+              ],
+              onChanged: _canAssign
+                  ? (id) => setState(() => _driverId = id)
+                  : null,
             ),
           ],
         ),

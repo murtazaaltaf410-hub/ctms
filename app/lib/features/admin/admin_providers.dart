@@ -136,6 +136,15 @@ final adminStudentSummaryProvider = FutureProvider<StudentSummary>(
 );
 
 /// After approve / reject / reassign or a capacity change.
+/// Buses for a picker; empty when the list cannot load, so a form still opens.
+Future<List<AdminBus>> busChoices(WidgetRef ref) async {
+  try {
+    return await ref.read(adminBusesProvider.future);
+  } catch (_) {
+    return const [];
+  }
+}
+
 void refreshStudents(WidgetRef ref) {
   ref.invalidate(adminStudentsProvider);
   ref.invalidate(adminStudentSummaryProvider);

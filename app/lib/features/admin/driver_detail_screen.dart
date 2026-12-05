@@ -33,6 +33,7 @@ class _DriverDetailScreenState extends ConsumerState<DriverDetailScreen> {
   void _refresh() {
     ref.invalidate(adminDriverDetailProvider(_id));
     ref.invalidate(adminDriversProvider);
+    ref.invalidate(adminBusesProvider);
     ref.invalidate(driverPhotoProvider(_id));
   }
 
@@ -89,9 +90,13 @@ class _DriverDetailScreenState extends ConsumerState<DriverDetailScreen> {
   }
 
   Future<void> _edit(AdminDriver driver) async {
+    final buses = await busChoices(ref);
+    if (!mounted) return;
     final input = await Navigator.push<AdminDriverInput>(
       context,
-      MaterialPageRoute(builder: (_) => DriverFormScreen(driver: driver)),
+      MaterialPageRoute(
+        builder: (_) => DriverFormScreen(driver: driver, buses: buses),
+      ),
     );
     if (input == null || !mounted) return;
     try {

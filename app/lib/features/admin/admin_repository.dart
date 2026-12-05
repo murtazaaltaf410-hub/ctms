@@ -48,21 +48,26 @@ class AdminRepository {
         await _api.put('admin/settings', body: changes) as Json,
       );
 
-  Future<void> createBus({
+  /// Returns the new bus id.
+  Future<String> createBus({
     required String label,
     required String plate,
     String? routeId,
     int? capacity,
-  }) => _api.post(
-    'admin/buses',
-    body: {
-      'label': label,
-      'plate': plate,
-      'active': true,
-      'default_route_id': ?routeId,
-      'capacity': ?capacity,
-    },
-  );
+  }) async {
+    final body = await _api.post(
+      'admin/buses',
+      body: {
+        'label': label,
+        'plate': plate,
+        'active': true,
+        'default_route_id': ?routeId,
+        'capacity': ?capacity,
+      },
+    ) as Json;
+    return body['id'] as String;
+  }
+
   Future<void> updateBus(String id, Map<String, dynamic> changes) =>
       _api.patch('admin/buses/$id', body: changes);
 

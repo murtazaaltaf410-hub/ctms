@@ -101,6 +101,13 @@ void main() {
       expect(json['licence_expiry'], '2028-03-05');
       expect(json['email'], isNull);
       expect(json['userid'], 'ravi.k');
+      // Always sent: an edit that drops it would unlink the driver's bus.
+      expect(json.containsKey('bus_id'), isTrue);
+      expect(json['bus_id'], isNull);
+      expect(
+        const AdminDriverInput(name: 'Ravi', busId: 'b1').toJson()['bus_id'],
+        'b1',
+      );
     });
 
     test('userid, email and phone cleaning', () {

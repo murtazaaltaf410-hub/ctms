@@ -12,6 +12,7 @@ import '../../core/util/clock_format.dart';
 import '../../realtime/live_providers.dart';
 import 'admin_models.dart';
 import 'admin_providers.dart';
+import 'bus_attention_sheet.dart';
 
 /// Where an attention row or quick action leads.
 enum PulseTarget { students, buses, routes, deregistrations }
@@ -26,6 +27,7 @@ class AttentionItem {
     required this.detail,
     required this.target,
     required this.tone,
+    this.bus,
   });
 
   final AttentionKind kind;
@@ -33,6 +35,9 @@ class AttentionItem {
   final String detail;
   final PulseTarget target;
   final PillTone tone;
+
+  /// Set for bus rows: tapping opens its detail sheet.
+  final LiveBus? bus;
 }
 
 /// Priority order: breakdowns and offline buses, delayed/stale buses,
@@ -83,7 +88,8 @@ List<AttentionItem> buildAttentionItems({
         tone: PillTone.delayed,
       ),
   ];
-  final drafts = routes.where((r) => r.status == 'draft').toList();
+  // A switched-off route is removed; its draft line needs no review.
+  final drafts = routes.where((r) => r.active && r.status == 'draft').toList();
   final draftItems = <AttentionItem>[
     if (drafts.isNotEmpty)
       AttentionItem(
@@ -101,14 +107,17 @@ List<AttentionItem> buildAttentionItems({
   return [...urgent, ...soft, ...approvals, ...deregistrations, ...draftItems];
 }
 
-AttentionItem _busItem(LiveBus bus, String what, String seen, PillTone tone) =>
-    AttentionItem(
-      kind: AttentionKind.bus,
-      title: 'Bus ${bus.label} $what',
-      detail: '$seen · ${bus.routeName}',
-      target: PulseTarget.buses,
-      tone: tone,
-    );
+AttentionItem _busItem(LiveBus bus, String what, String seen, PillTone tone) {
+  final note = bus.note?.trim() ?? '';
+  return AttentionItem(
+    kind: AttentionKind.bus,
+    title: 'Bus ${bus.label} $what',
+    detail: '${note.isEmpty ? '' : '$note · '}$seen · ${bus.routeName}',
+    target: PulseTarget.buses,
+    tone: tone,
+    bus: bus,
+  );
+}
 
 String _pendingRoutes(StudentSummary summary) {
   final names = [
@@ -139,13 +148,31 @@ class AttentionList extends StatelessWidget {
     required this.items,
     required this.onOpen,
     this.compact = false,
+    this.routes = const [],
   });
 
   final List<AttentionItem> items;
   final ValueChanged<PulseTarget> onOpen;
 
+  /// Routes with their stops, to name the stop nearest a flagged bus.
+  final List<AdminRoute> routes;
+
   /// Tablet side panel: flat rows on the bg tint instead of bordered cards.
   final bool compact;
+
+  void _open(BuildContext context, AttentionItem item) {
+    final bus = item.bus;
+    if (bus == null) {
+      onOpen(item.target);
+      return;
+    }
+    showBusAttentionSheet(
+      context,
+      bus: bus,
+      routes: routes,
+      onOpenBuses: () => onOpen(item.target),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -177,7 +204,7 @@ class AttentionList extends StatelessWidget {
               key: Key('attention-$i'),
               item: items[i],
               compact: compact,
-              onTap: () => onOpen(items[i].target),
+              onTap: () => _open(context, items[i]),
             ),
           ),
       ],
@@ -438,6 +465,7 @@ class FleetPulse extends ConsumerWidget {
       items: attention,
       onOpen: onOpen,
       compact: wide,
+      routes: liveRoutes,
     );
 
     return RefreshIndicator(

@@ -3,7 +3,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../auth/auth_controller.dart';
 import '../../core/api/api_exception.dart';
-import '../../core/models/trip.dart';
 import '../../core/ui/theme.dart';
 import '../../core/ui/widgets/ctms_nav_bar.dart';
 import '../../core/ui/widgets/ctms_rail.dart';
@@ -17,6 +16,7 @@ import 'bus_form_dialog.dart';
 import 'driver_form_screen.dart';
 import 'fleet_pulse.dart';
 import 'route_map_editor.dart';
+import 'schedule_form_dialog.dart';
 import 'students_tab.dart';
 import 'deregistrations_screen.dart';
 import 'driver_detail_screen.dart';
@@ -320,6 +320,8 @@ class _FleetTab extends ConsumerWidget {
                         onSelected: (choice) {
                           if (choice == 'edit') {
                             _editDriver(tabContext, ref, driver);
+                          } else if (choice == 'bus') {
+                            _assignDriverBus(tabContext, ref, driver);
                           } else if (choice == 'routes') {
                             _assignDriverRoutes(tabContext, ref, driver);
                           } else {
@@ -328,6 +330,10 @@ class _FleetTab extends ConsumerWidget {
                         },
                         itemBuilder: (_) => const [
                           PopupMenuItem(value: 'edit', child: Text('Edit')),
+                          PopupMenuItem(
+                            value: 'bus',
+                            child: Text('Assign bus'),
+                          ),
                           PopupMenuItem(
                             value: 'routes',
                             child: Text('Assign routes'),
@@ -384,16 +390,21 @@ class _RoutesTab extends ConsumerWidget {
         item: (route) => Card(
           child: ListTile(
             title: Text(route.name),
+            // `active` is the admin on/off toggle; `status` is only whether
+            // the road line is ready ('draft' until directions succeed).
             subtitle: Text(
-              '${route.stopCount} stops  •  ${route.status}'
+              '${route.stopCount} stops  •  ${route.active ? 'active' : 'inactive'}'
+              '${route.status == 'draft' ? '  •  draft' : ''}'
               '${route.polylineError == null ? '' : '\nDraft error: ${route.polylineError}'}'
               '${route.warning == null ? '' : '\n${route.warning}'}',
             ),
             isThreeLine: route.polylineError != null || route.warning != null,
             leading: Icon(
-              route.status == 'active'
+              route.status == 'draft'
+                  ? Icons.warning_amber_outlined
+                  : route.active
                   ? Icons.route
-                  : Icons.warning_amber_outlined,
+                  : Icons.block_outlined,
             ),
             trailing: route.status == 'draft'
                 ? IconButton(
@@ -474,10 +485,10 @@ class _SchedulesTab extends ConsumerWidget {
           );
         },
       ),
+      // Always enabled: when no slot can be added yet, the tap says why.
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: routes.isEmpty
-            ? null
-            : () => _scheduleForm(context, ref, routes),
+        key: const Key('schedule-fab'),
+        onPressed: () => _scheduleForm(context, ref, routeValue),
         icon: const Icon(Icons.add),
         label: const Text('Slot'),
       ),
@@ -768,47 +779,65 @@ Future<void> _fleetForm(BuildContext context, WidgetRef ref) async {
     return;
   }
   final routes = await ref.read(adminRoutesProvider.future);
+  final drivers = await _driverChoices(ref);
   if (!context.mounted) return;
   final bus = await showDialog<BusFormResult>(
     context: context,
-    builder: (_) => BusFormDialog(routes: routes),
+    builder: (_) => BusFormDialog(routes: routes, drivers: drivers),
   );
   if (bus == null || !context.mounted) return;
-  await _run(
-    context,
-    ref,
-    () => ref
-        .read(adminRepositoryProvider)
-        .createBus(
-          label: bus.label,
-          plate: bus.plate,
-          routeId: bus.routeId,
-          capacity: bus.capacity,
-        ),
-    refresh: () => refreshStudents(ref),
-  );
+  await _run(context, ref, () async {
+    final repository = ref.read(adminRepositoryProvider);
+    final busId = await repository.createBus(
+      label: bus.label,
+      plate: bus.plate,
+      routeId: bus.routeId,
+      capacity: bus.capacity,
+    );
+    if (bus.driverId != null) {
+      await repository.updateDriver(bus.driverId!, {'bus_id': busId});
+    }
+  });
 }
 
 Future<void> _editBus(BuildContext context, WidgetRef ref, AdminBus bus) async {
   final routes = await ref.read(adminRoutesProvider.future);
+  final drivers = await _driverChoices(ref);
   if (!context.mounted) return;
   final edited = await showDialog<BusFormResult>(
     context: context,
-    builder: (_) => BusFormDialog(bus: bus, routes: routes),
+    builder: (_) => BusFormDialog(bus: bus, routes: routes, drivers: drivers),
   );
   if (edited == null || !context.mounted) return;
-  await _run(
-    context,
-    ref,
-    () => ref.read(adminRepositoryProvider).updateBus(bus.id, edited.toPatch()),
-    refresh: () => refreshStudents(ref),
-  );
+  await _run(context, ref, () async {
+    final repository = ref.read(adminRepositoryProvider);
+    await repository.updateBus(bus.id, edited.toPatch());
+    if (edited.driverId == bus.driverId) return;
+    // Linking the new driver replaces the old one; only "No driver" needs
+    // the old driver unlinked explicitly.
+    if (edited.driverId != null) {
+      await repository.updateDriver(edited.driverId!, {'bus_id': bus.id});
+    } else {
+      await repository.updateDriver(bus.driverId!, {'bus_id': null});
+    }
+  });
+}
+
+/// Drivers for the bus form; empty when the list cannot load.
+Future<List<AdminDriver>> _driverChoices(WidgetRef ref) async {
+  try {
+    return await ref.read(adminDriversProvider.future);
+  } catch (_) {
+    return const [];
+  }
 }
 
 Future<void> _createDriver(BuildContext context, WidgetRef ref) async {
+  final buses = await busChoices(ref);
+  if (!context.mounted) return;
   final input = await Navigator.push<AdminDriverInput>(
     context,
-    MaterialPageRoute(builder: (_) => const DriverFormScreen()),
+    MaterialPageRoute(builder: (_) => DriverFormScreen(buses: buses)),
   );
   if (input == null || !context.mounted) return;
   String? password;
@@ -829,9 +858,13 @@ Future<void> _editDriver(
   WidgetRef ref,
   AdminDriver driver,
 ) async {
+  final buses = await busChoices(ref);
+  if (!context.mounted) return;
   final input = await Navigator.push<AdminDriverInput>(
     context,
-    MaterialPageRoute(builder: (_) => DriverFormScreen(driver: driver)),
+    MaterialPageRoute(
+      builder: (_) => DriverFormScreen(driver: driver, buses: buses),
+    ),
   );
   if (input == null || !context.mounted) return;
   await _run(
@@ -840,6 +873,70 @@ Future<void> _editDriver(
     () => ref
         .read(adminRepositoryProvider)
         .updateDriver(driver.id, input.toJson()),
+  );
+}
+
+/// Quick "Assign bus" from the driver list menu.
+Future<void> _assignDriverBus(
+  BuildContext context,
+  WidgetRef ref,
+  AdminDriver driver,
+) async {
+  if (!driver.active) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Switch the driver on before assigning a bus.'),
+      ),
+    );
+    return;
+  }
+  final buses = (await busChoices(ref)).where((bus) => bus.active).toList();
+  if (!context.mounted) return;
+  // The dialog returns a one-element list so "No bus" (null) differs from
+  // dismissing the dialog.
+  final picked = await showDialog<List<String?>>(
+    context: context,
+    builder: (dialogContext) => SimpleDialog(
+      title: Text('Bus for ${driver.name}'),
+      children: [
+        if (buses.isEmpty)
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 24, vertical: 8),
+            child: Text('No active buses. Add a bus on the Buses tab first.'),
+          ),
+        for (final bus in buses)
+          ListTile(
+            key: Key('assign-bus-${bus.id}'),
+            leading: Icon(
+              bus.id == driver.busId
+                  ? Icons.check_circle
+                  : Icons.directions_bus_outlined,
+            ),
+            onTap: () => Navigator.pop(dialogContext, [bus.id]),
+            title: Text('${bus.label} · ${bus.plate}'),
+            subtitle: bus.driverId != null && bus.driverId != driver.id
+                ? Text('Replaces ${bus.driverName ?? 'its driver'}')
+                : null,
+          ),
+        if (driver.busId != null)
+          ListTile(
+            key: const Key('assign-bus-none'),
+            leading: const Icon(Icons.link_off),
+            onTap: () => Navigator.pop(dialogContext, [null]),
+            title: const Text('No bus'),
+          ),
+      ],
+    ),
+  );
+  if (picked == null || picked.single == driver.busId || !context.mounted) {
+    return;
+  }
+  await _run(
+    context,
+    ref,
+    () => ref.read(adminRepositoryProvider).updateDriver(driver.id, {
+      'bus_id': picked.single,
+    }),
   );
 }
 
@@ -1166,106 +1263,31 @@ Future<void> _addStop(
 Future<void> _scheduleForm(
   BuildContext context,
   WidgetRef ref,
-  List<AdminRoute> routes,
+  AsyncValue<List<AdminRoute>> routeValue,
 ) async {
-  final activeRoutes = routes.where((route) => route.active).toList();
-  if (activeRoutes.isEmpty) {
+  void tell(String text) =>
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+
+  if (routeValue.isLoading && !routeValue.hasValue) {
+    tell('Routes are still loading. Try again in a moment.');
     return;
   }
-
-  var routeId = activeRoutes.first.id;
-  final time = TextEditingController(text: '08:30');
-  final selected = <int>{1, 2, 3, 4, 5, 6};
-  var direction = TripDirection.toCampus;
-
-  await showDialog<void>(
+  if (routeValue.hasError && !routeValue.hasValue) {
+    tell('Could not load routes. Pull down to refresh, then try again.');
+    return;
+  }
+  final activeRoutes = (routeValue.value ?? const <AdminRoute>[])
+      .where((route) => route.active)
+      .toList();
+  if (activeRoutes.isEmpty) {
+    tell('Add a route and switch it on (Routes) before adding a slot.');
+    return;
+  }
+  final added = await showDialog<bool>(
     context: context,
-    builder: (dialogContext) => StatefulBuilder(
-      builder: (dialogContext, setDialogState) => AlertDialog(
-        title: const Text('Add timetable slot'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            DropdownButtonFormField<String>(
-              initialValue: routeId,
-              items: activeRoutes
-                  .map(
-                    (route) => DropdownMenuItem(
-                      value: route.id,
-                      child: Text(route.name),
-                    ),
-                  )
-                  .toList(),
-              onChanged: (value) {
-                if (value != null) {
-                  setDialogState(() => routeId = value);
-                }
-              },
-              decoration: const InputDecoration(labelText: 'Route'),
-            ),
-            DropdownButtonFormField<TripDirection>(
-              initialValue: direction,
-              items: [
-                for (final d in TripDirection.values)
-                  DropdownMenuItem(value: d, child: Text(d.label)),
-              ],
-              onChanged: (value) {
-                if (value != null) {
-                  setDialogState(() => direction = value);
-                }
-              },
-              decoration: const InputDecoration(labelText: 'Leg'),
-            ),
-            TextField(
-              controller: time,
-              decoration: const InputDecoration(
-                labelText: 'Departure time (HH:MM)',
-              ),
-            ),
-            Wrap(
-              children: List.generate(
-                7,
-                (index) => FilterChip(
-                  label: Text(['M', 'T', 'W', 'T', 'F', 'S', 'S'][index]),
-                  selected: selected.contains(index + 1),
-                  onSelected: (value) => setDialogState(
-                    () => value
-                        ? selected.add(index + 1)
-                        : selected.remove(index + 1),
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          FilledButton(
-            onPressed: () async {
-              if (!RegExp(r'^([01]\d|2[0-3]):[0-5]\d$').hasMatch(time.text) ||
-                  selected.isEmpty) {
-                return;
-              }
-              Navigator.pop(dialogContext);
-              final days = selected.toList()..sort();
-              await _run(
-                context,
-                ref,
-                () => ref
-                    .read(adminRepositoryProvider)
-                    .createSchedule(
-                      routeId: routeId,
-                      time: time.text,
-                      days: days,
-                      direction: direction,
-                    ),
-              );
-            },
-            child: const Text('Add'),
-          ),
-        ],
-      ),
-    ),
+    builder: (_) => ScheduleFormDialog(routes: activeRoutes),
   );
+  if (added == true) ref.invalidate(adminSchedulesProvider);
 }
 
 Future<void> _announcementForm(

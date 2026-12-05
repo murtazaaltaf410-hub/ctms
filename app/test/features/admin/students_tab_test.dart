@@ -668,5 +668,57 @@ void main() {
       expect(result?.routeId, 'r1');
       expect(result?.toPatch()['default_route_id'], 'r1');
     });
+
+    testWidgets('picks a driver; the patch body leaves it out', (tester) async {
+      tester.view.physicalSize = const Size(800, 1000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      BusFormResult? result;
+      const bus = AdminBus(
+        id: 'b1',
+        label: 'Bus 7',
+        plate: 'JK01 1234',
+        active: true,
+        hasActiveTrip: false,
+      );
+      const drivers = [
+        AdminDriver(id: 'd1', name: 'Ravi', active: true),
+        AdminDriver(
+          id: 'd2',
+          name: 'Imran',
+          active: true,
+          busId: 'b9',
+          busLabel: 'Bus 9',
+        ),
+        AdminDriver(id: 'd3', name: 'Off duty', active: false),
+      ];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => TextButton(
+              onPressed: () async => result = await showDialog<BusFormResult>(
+                context: context,
+                builder: (_) => const BusFormDialog(bus: bus, drivers: drivers),
+              ),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('bus-driver')));
+      await tester.pumpAndSettle();
+      expect(find.text('Off duty'), findsNothing);
+      await tester.tap(find.text('Imran (moves from Bus 9)').last);
+      await tester.pumpAndSettle();
+      tester
+          .widget<FilledButton>(find.byKey(const Key('bus-save')))
+          .onPressed!();
+      await tester.pumpAndSettle();
+      expect(result?.driverId, 'd2');
+      expect(result?.toPatch().containsKey('driver_id'), isFalse);
+    });
   });
 }
