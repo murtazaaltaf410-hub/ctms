@@ -201,6 +201,7 @@ context7 has no index for the Routes API. The searches tried were "Google Maps R
 | **Precise check (T9)** | `await Geolocator.getLocationAccuracy()` → `LocationAccuracyStatus.reduced \| precise`. On Android it **throws `PlatformException(PERMISSION_DENIED)` if called before permission is granted**, so call it after permission | README "Location accuracy" |
 | Stream | `Geolocator.getPositionStream(locationSettings: AndroidSettings(accuracy: LocationAccuracy.high, distanceFilter: 0, intervalDuration: Duration(seconds: 4), foregroundNotificationConfig: ForegroundNotificationConfig(notificationTitle:, notificationText:, enableWakeLock: true)))` | README platform-specific settings |
 | Position fields | `latitude, longitude, accuracy (m), speed (m/s), heading, timestamp` | README |
+| Service status | `Geolocator.getServiceStatusStream()` → `Stream<ServiceStatus>` (`ServiceStatus.enabled \| disabled`), emits when the user turns location services on/off. Not supported on web (throws `UnsupportedError`) | README "Location service information" |
 
 ### Foreground service — **flutter_foreground_task** (ADR-5) — ctx7: `/dev-hwang/flutter_foreground_task`
 | API | Usage | Source |

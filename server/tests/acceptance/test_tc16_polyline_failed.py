@@ -4,6 +4,8 @@ once the polyline is generated."""
 
 from __future__ import annotations
 
+from uuid import UUID
+
 from app.integrations.routes_api import RoutesApiError
 from tests.acceptance.sim_support import L_ROUTE
 
@@ -42,7 +44,9 @@ async def test_tc16_routes_api_failure_leaves_a_draft(client, con, live_app, adm
         headers=headers,
     )
     assert assigned.status_code == 200, assigned.text
-    start = await client.post("/api/v1/trips/start", json={"route_id": route_id}, headers=driver["headers"])
+    # Drivers run the route set on their bus, so the admin makes it the bus's route.
+    await con.execute("update public.buses set default_route_id = $1 where id = $2", UUID(route_id), driver["bus_id"])
+    start = await client.post("/api/v1/trips/start", json={}, headers=driver["headers"])
     assert start.status_code == 201
 
 

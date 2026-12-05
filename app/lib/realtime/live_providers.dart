@@ -113,6 +113,10 @@ class LiveBusesNotifier extends Notifier<Map<String, LiveBus>> {
             status: m.status,
             note: m.note,
             clearNote: m.note == null,
+            delaySeconds: m.delaySeconds,
+            delayedSince: m.delayedSince,
+            stopReport: m.stopReport,
+            replaceDelayAndStop: true,
           ),
         };
       case TripEndedMessage m:

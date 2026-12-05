@@ -67,6 +67,8 @@ class PickupOut(ApiModel):
     status: Literal["waiting", "picked_up", "cancelled", "expired"]
     decision: Decision = Field(description="auto | needs_decision (waiting for a driver) | accepted | rejected")
     decided_at: UtcDateTime | None
+    seen_at: UtcDateTime | None = Field(
+        description="When a driver on this route and leg first loaded a waiting list containing the pin")
     created_at: UtcDateTime
     expires_at: UtcDateTime
 
@@ -105,7 +107,7 @@ class WaitingOut(ApiModel):
 
 _SELECT = """
 select p.id, p.route_id, r.name as route_name, p.direction, p.lat, p.lng, p.label, p.status,
-       p.decision, p.decided_at, p.created_at, p.expires_at
+       p.decision, p.decided_at, p.seen_at, p.created_at, p.expires_at
   from public.pickup_requests p join public.routes r on r.id = p.route_id
 """
 
@@ -188,7 +190,8 @@ async def cancel_pickup(pickup_id: UUID, user: Student, con: Conn) -> Response:
 
 @router.get("/trips/{trip_id}/pickups", response_model=WaitingOut)
 async def waiting_students(trip_id: UUID, request: Request, user: Driver, con: Conn) -> WaitingOut:
-    """Students with a waiting pin on this trip's route and leg, nearest to the bus first.
+    """Students with a waiting pin on this trip's route and leg, nearest to the bus first. Loading the list
+    marks each pin `seen_at` (first time only), which the student sees as "Driver received your request".
     `decision` is what this trip's bus sees: `needs_decision` for a student of another bus (with a `student`
     card to decide on), `accepted` once accepted, else `auto`."""
     trip = await owned_active_trip(con, user.id, trip_id)
@@ -203,6 +206,11 @@ async def waiting_students(trip_id: UUID, request: Request, user: Driver, con: C
              order by p.created_at""",  # noqa: S608
         trip["route_id"], trip["direction"], clock.now(), trip["bus_id"],
     )
+    if rows:
+        # The driver now has these pins on screen: the students see "Driver received your request".
+        await con.execute(
+            "update public.pickup_requests set seen_at = $2 where id = any($1::uuid[]) and seen_at is null",
+            [r["id"] for r in rows], clock.now())
     bus = get_live(request.app).by_trip(trip_id)
     here = (bus.lat, bus.lng) if bus is not None and bus.has_position else None
     items = [

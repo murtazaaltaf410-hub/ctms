@@ -1,3 +1,4 @@
+import '../util/trip_status_text.dart';
 import 'json.dart';
 import 'live_bus.dart';
 
@@ -16,6 +17,8 @@ class BusEta {
     required this.distanceM,
     required this.tripType,
     required this.scheduledDeparture,
+    this.delaySeconds,
+    this.delayedSince,
   });
 
   factory BusEta.fromJson(Json json) => BusEta(
@@ -31,6 +34,8 @@ class BusEta {
     distanceM: toDoubleOrNull(json['distance_m']),
     tripType: json['trip_type'] as String,
     scheduledDeparture: parseTimeOrNull(json['scheduled_departure']),
+    delaySeconds: json['delay_seconds'] as int?,
+    delayedSince: parseTimeOrNull(json['delayed_since']),
   );
 
   final String busId;
@@ -49,6 +54,17 @@ class BusEta {
   final double? distanceM;
   final String tripType;
   final DateTime? scheduledDeparture;
+
+  /// Seconds since the trip left on time; null when on time.
+  final int? delaySeconds;
+  final DateTime? delayedSince;
+
+  Duration? delayAt([DateTime? now]) => currentDelay(
+    status: status,
+    delaySeconds: delaySeconds,
+    delayedSince: delayedSince,
+    now: now,
+  );
 }
 
 /// `GET /stops/{id}/eta`. Never an error for a valid stop.

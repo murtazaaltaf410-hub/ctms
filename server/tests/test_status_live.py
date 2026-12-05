@@ -7,6 +7,7 @@ import json
 
 from app.live.hub import get_hub
 from app.live.state import get_live
+from app.schemas import iso_utc
 from tests.tracking_support import FakeWS, along_fix, hub_clients, wait_until
 
 pytest_plugins = ["tests.tracking_support"]
@@ -44,10 +45,17 @@ async def test_driver_status_and_note_reach_students_rest_and_ws(
                              headers=driver["headers"])
     assert resp.status_code == 204, resp.text
 
+    since = iso_utc(fake_clock.current)
     assert {"type": "bus_status", "bus_id": trip["bus_id"], "trip_id": trip["id"], "status": "delayed",
-            "note": "Traffic"} in ws.sent
+            "note": "Traffic", "delay_seconds": 0, "delayed_since": since, "stop_report": None} in ws.sent
     live = await _live(client, student)
     assert (live["status"], live["note"]) == ("delayed", "Traffic")
+
+    # The delay counts on from the moment the trip left on_time.
+    fake_clock.advance(420)
+    await post_fixes(driver, trip["id"], [along_fix(200, fake_clock.current, speed=6.0)])
+    live = await _live(client, student)
+    assert (live["delay_seconds"], live["delayed_since"]) == (420, since)
 
     # A student reconnecting later (new socket + REST) still sees the current status.
     ws.hang_up()
@@ -55,7 +63,8 @@ async def test_driver_status_and_note_reach_students_rest_and_ws(
     ws2 = await _connect(live_app, student["access_token"])
     # The snapshot sent on connect carries the current status even though the update predates this socket.
     assert ws2.sent[0] == {"type": "bus_status", "bus_id": trip["bus_id"], "trip_id": trip["id"],
-                           "status": "delayed", "note": "Traffic"}
+                           "status": "delayed", "note": "Traffic", "delay_seconds": 420, "delayed_since": since,
+                           "stop_report": None}
     live = await _live(client, student)
     assert (live["status"], live["note"]) == ("delayed", "Traffic")
     assert hub_clients(live_app) == 1 and ws2.closed is None
@@ -63,9 +72,9 @@ async def test_driver_status_and_note_reach_students_rest_and_ws(
     # Back to on time: note cleared.
     await client.post(f"{API}/trips/{trip['id']}/status", json={"status": "on_time"}, headers=driver["headers"])
     assert {"type": "bus_status", "bus_id": trip["bus_id"], "trip_id": trip["id"], "status": "on_time",
-            "note": None} in ws2.sent
+            "note": None, "delay_seconds": None, "delayed_since": None, "stop_report": None} in ws2.sent
     live = await _live(client, student)
-    assert (live["status"], live["note"]) == ("on_time", None)
+    assert (live["status"], live["note"], live["delay_seconds"]) == ("on_time", None, None)
     ws2.hang_up()
     await asyncio.wait_for(ws2.task, timeout=2)
 

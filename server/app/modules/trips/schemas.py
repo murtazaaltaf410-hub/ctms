@@ -12,7 +12,10 @@ Direction = Literal["to_campus", "from_campus"]
 
 
 class StartTripIn(ApiModel):
-    route_id: UUID | None = Field(default=None, description="Omit to use the bus's default route")
+    route_id: UUID | None = Field(
+        default=None,
+        description="Omit (preferred): the bus's assigned route is used. Any other route is 400 VALIDATION_ERROR",
+    )
     direction: Direction = Field(
         default="to_campus",
         description="to_campus = the route in stored stop order (home -> campus); from_campus = reversed",
@@ -36,6 +39,8 @@ class TripOut(ApiModel):
     direction: Direction
     scheduled_departure: UtcDateTime | None = Field(description="Planned slot time for scheduled trips")
     status: TripStatus
+    delay_seconds: int | None = Field(default=None, description="Seconds since the trip left on_time; null on time")
+    delayed_since: UtcDateTime | None = Field(default=None, description="When the trip left on_time; null on time")
     note: str | None
     started_at: UtcDateTime
     ended_at: UtcDateTime | None

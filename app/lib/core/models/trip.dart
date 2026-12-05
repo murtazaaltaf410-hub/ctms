@@ -1,3 +1,4 @@
+import '../util/trip_status_text.dart';
 import 'json.dart';
 
 enum TripStatus {
@@ -66,6 +67,8 @@ class Trip {
     this.arrivedAt,
     this.durationS,
     this.avgSpeedMps,
+    this.delaySeconds,
+    this.delayedSince,
   });
 
   factory Trip.fromJson(Json json) => Trip(
@@ -90,6 +93,8 @@ class Trip {
     arrivedAt: parseTimeOrNull(json['arrived_at']),
     durationS: toDoubleOrNull(json['duration_s']),
     avgSpeedMps: toDoubleOrNull(json['avg_speed_mps']),
+    delaySeconds: json['delay_seconds'] as int?,
+    delayedSince: parseTimeOrNull(json['delayed_since']),
   );
 
   final String id;
@@ -121,6 +126,17 @@ class Trip {
   /// Only in the end-of-trip summary.
   final double? durationS;
   final double? avgSpeedMps;
+
+  /// Seconds since the trip left on time; null when on time.
+  final int? delaySeconds;
+  final DateTime? delayedSince;
+
+  Duration? delayAt([DateTime? now]) => currentDelay(
+    status: status.wire,
+    delaySeconds: delaySeconds,
+    delayedSince: delayedSince,
+    now: now,
+  );
 
   bool get isActive => endedAt == null;
 

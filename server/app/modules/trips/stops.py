@@ -19,7 +19,9 @@ from uuid import UUID
 
 import asyncpg
 
-from app.live.state import BusLive
+from app.live.hub import broadcast
+from app.live.messages import bus_status
+from app.live.state import BusLive, StopReport, get_live
 from app.modules.trips.service import load_trip, set_status
 from app.push import PushJob, get_push
 
@@ -39,7 +41,8 @@ REASON_NOTE = {
     "other": AUTO_NOTE,
 }
 
-EVENT_COLUMNS = "id, trip_id, started_at, ended_at, reason, note, auto_marked, driver_notified_at"
+EVENT_COLUMNS = ("id, trip_id, started_at, ended_at, reason, note, auto_marked, driver_notified_at, "
+                 "lat, lng, reported_at")
 
 
 async def open_event(con: asyncpg.Connection, trip_id: UUID) -> asyncpg.Record | None:
@@ -72,10 +75,17 @@ def stationary(app: Any, bus: BusLive, now: datetime) -> bool:
     return (now - since).total_seconds() >= float(store.get_cached("stopped_alert_after_s"))
 
 
+def sync_report(bus: BusLive, event: asyncpg.Record | None) -> None:
+    """Mirror the open episode onto the live bus (what `bus_status` carries as `stop_report`)."""
+    bus.stop_open = event is not None
+    bus.stop_report = None if event is None else StopReport.from_event(
+        event, bus.nearest_stop_name(event["lat"], event["lng"]))
+
+
 async def reconcile(app: Any, con: asyncpg.Connection, bus: BusLive, now: datetime) -> None:
     """Open, notify or close the stop episode of one live bus."""
     event = await open_event(con, bus.trip_id)
-    bus.stop_open = event is not None
+    sync_report(bus, event)
     if event is not None:
         if bus.last_moving_at is not None and bus.last_moving_at > event["started_at"]:
             await _resume(app, con, bus, event)
@@ -86,18 +96,22 @@ async def reconcile(app: Any, con: asyncpg.Connection, bus: BusLive, now: dateti
         return
     since = bus.last_moving_at or bus.started_at
     event_id = await con.fetchval(
-        """insert into public.stop_events (trip_id, started_at) values ($1, $2)
+        """insert into public.stop_events (trip_id, started_at, lat, lng) values ($1, $2, $3, $4)
            on conflict (trip_id) where ended_at is null do nothing returning id""",
-        bus.trip_id, since,
+        bus.trip_id, since, bus.lat, bus.lng,
     )
     if event_id is None:
         return  # another pass opened it first
-    bus.stop_open = True
+    sync_report(bus, await open_event(con, bus.trip_id))
+    marked = False
     if bus.status == "on_time":
         row = await load_trip(con, bus.trip_id)
         if row is not None and row["ended_at"] is None:
-            await set_status(app, con, row, "delayed", AUTO_NOTE)
+            await set_status(app, con, row, "delayed", AUTO_NOTE, since=since)
             await con.execute("update public.stop_events set auto_marked = true where id = $1", event_id)
+            marked = True
+    if not marked:
+        await broadcast(app, bus_status(bus), bus.route_id)   # admins see where it stopped
     event = await open_event(con, bus.trip_id)
     if event is not None:
         await _notify_driver(app, con, bus, event, now)
@@ -131,13 +145,15 @@ async def _resume(app: Any, con: asyncpg.Connection, bus: BusLive, event: asyncp
         "update public.stop_events set ended_at = $2 where id = $1 and ended_at is null returning auto_marked",
         event["id"], bus.last_moving_at,
     )
-    bus.stop_open = False
+    sync_report(bus, None)
     if closed is None:
         return
     if closed["auto_marked"] and bus.status == "delayed" and bus.note == AUTO_NOTE:
         row = await load_trip(con, bus.trip_id)
         if row is not None and row["ended_at"] is None:
             await set_status(app, con, row, "on_time", None)
+            return
+    await broadcast(app, bus_status(bus), bus.route_id)   # the stop report is gone; the status stays
 
 
 async def mark_driver_set(con: asyncpg.Connection, trip_id: UUID) -> None:
@@ -148,21 +164,30 @@ async def mark_driver_set(con: asyncpg.Connection, trip_id: UUID) -> None:
 
 async def record_reason(app: Any, con: asyncpg.Connection, trip: asyncpg.Record, reason: str,
                         note: str | None, now: datetime) -> asyncpg.Record:
-    """The driver says why the bus is stopped: store it and show it to students as the trip status/note."""
+    """The driver says why the bus is stopped: store it and show it to students as the trip status/note.
+    The position comes from the live bus (it is standing there); the delay counts from the stop."""
     text = (note or "").strip() or REASON_NOTE[reason]
+    bus = get_live(app).by_trip(trip["id"])
+    lat, lng = (bus.lat, bus.lng) if bus is not None else (None, None)
     async with con.transaction():
         event = await open_event(con, trip["id"])
         if event is None:
-            await con.execute("insert into public.stop_events (trip_id, started_at) values ($1, $2)",
-                              trip["id"], now)
+            await con.execute(
+                "insert into public.stop_events (trip_id, started_at, lat, lng) values ($1, $2, $3, $4)",
+                trip["id"], now, lat, lng)
         await con.execute(
-            """update public.stop_events set reason = $2, note = $3, auto_marked = false
-               where trip_id = $1 and ended_at is null""",
-            trip["id"], reason, (note or "").strip() or None,
+            """update public.stop_events
+                  set reason = $2, note = $3, auto_marked = false, reported_at = $4,
+                      lat = coalesce(lat, $5), lng = coalesce(lng, $6)
+                where trip_id = $1 and ended_at is null""",
+            trip["id"], reason, (note or "").strip() or None, now, lat, lng,
         )
-    await set_status(app, con, trip, "breakdown" if reason == "breakdown" else "delayed", text)
     event = await open_event(con, trip["id"])
     assert event is not None
+    if bus is not None:
+        sync_report(bus, event)   # before set_status, so its broadcast carries the report
+    await set_status(app, con, trip, "breakdown" if reason == "breakdown" else "delayed", text,
+                     since=event["started_at"])
     return event
 
 

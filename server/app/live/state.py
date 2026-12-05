@@ -23,9 +23,10 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from app.geo import cumulative_distances
+from app.geo import cumulative_distances, haversine_m
 from app.geo.polyline import PolylineError, decode
 from app.geo.snap import snap_forward
+from app.schemas import iso_utc
 
 
 @dataclass(frozen=True)
@@ -61,6 +62,40 @@ class RouteGeom:
         return RouteGeom(self.route_id, self.name, points, cumulative_distances(points))
 
 
+def delay_seconds(status: str, delayed_since: datetime | None, now: datetime) -> int | None:
+    """Seconds since the trip left on_time; None while on_time (or when that moment is unknown)."""
+    if status == "on_time" or delayed_since is None:
+        return None
+    return max(0, int((now - delayed_since).total_seconds()))
+
+
+@dataclass(frozen=True)
+class StopReport:
+    """The open stop episode of a trip (V1.3 stop alert), as admins see it: since when the bus stands,
+    where (position when the episode opened or the reason was given, and the nearest route stop),
+    and the driver's reason once given."""
+
+    started_at: datetime
+    reason: str | None = None
+    note: str | None = None
+    lat: float | None = None
+    lng: float | None = None
+    nearest_stop_name: str | None = None
+    reported_at: datetime | None = None
+
+    @classmethod
+    def from_event(cls, row: Any, nearest_stop_name: str | None) -> StopReport:
+        return cls(started_at=row["started_at"], reason=row["reason"], note=row["note"], lat=row["lat"],
+                   lng=row["lng"], nearest_stop_name=nearest_stop_name, reported_at=row["reported_at"])
+
+    def to_json(self) -> dict:
+        return {
+            "reason": self.reason, "note": self.note, "lat": self.lat, "lng": self.lng,
+            "nearest_stop_name": self.nearest_stop_name, "started_at": iso_utc(self.started_at),
+            "reported_at": iso_utc(self.reported_at) if self.reported_at else None,
+        }
+
+
 @dataclass
 class BusLive:
     bus_id: UUID
@@ -75,6 +110,7 @@ class BusLive:
     scheduled_departure: datetime | None = None
     status: str = "on_time"
     note: str | None = None
+    delayed_since: datetime | None = None      # when the status last left on_time (delay_seconds)
     # Live fix (the newest accepted fix by recorded_at).
     lat: float | None = None
     lng: float | None = None
@@ -94,6 +130,9 @@ class BusLive:
     # (None = never moved this trip), and whether a stop_events episode is open (kept by the stop job).
     last_moving_at: datetime | None = None
     stop_open: bool = False
+    stop_report: StopReport | None = None      # the open episode, kept in step with stop_open
+    # Active stops of the route (id, name, lat, lng), for the nearest stop of a stop report.
+    stop_names: list[tuple[UUID, str, float, float]] = field(default_factory=list)
     # from_campus only: the travel-order last stop (lowest sequence), cached at load time.
     last_stop: tuple[float, float] | None = None
     last_stored_at: datetime | None = None     # history downsampling
@@ -104,6 +143,14 @@ class BusLive:
     @property
     def has_position(self) -> bool:
         return self.lat is not None and self.lng is not None
+
+    def delay_seconds(self, now: datetime) -> int | None:
+        return delay_seconds(self.status, self.delayed_since, now)
+
+    def nearest_stop_name(self, lat: float | None, lng: float | None) -> str | None:
+        if lat is None or lng is None or not self.stop_names:
+            return None
+        return min(self.stop_names, key=lambda s: haversine_m(lat, lng, s[2], s[3]))[1]
 
     def remember_fix(self, fix_id: UUID, limit: int) -> None:
         self.seen_fix_ids[fix_id] = None

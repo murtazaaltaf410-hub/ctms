@@ -16,6 +16,7 @@ class Pickup {
     required this.expiresAt,
     this.decision = PickupDecision.auto,
     this.decidedAt,
+    this.seenAt,
   });
 
   factory Pickup.fromJson(Json json) => Pickup(
@@ -31,6 +32,7 @@ class Pickup {
     expiresAt: parseTime(json['expires_at']),
     decision: PickupDecision.parse(json['decision']),
     decidedAt: parseTimeOrNull(json['decided_at']),
+    seenAt: parseTimeOrNull(json['seen_at']),
   );
 
   final String id;
@@ -49,6 +51,10 @@ class Pickup {
   /// Whether the driver has to say yes (a student of another bus).
   final PickupDecision decision;
   final DateTime? decidedAt;
+
+  /// When a driver on the pin's route and leg first had it on screen; null
+  /// while it is only sent.
+  final DateTime? seenAt;
 }
 
 /// `decision` of a pickup pin (V1.3): students of the trip's bus are `auto`;

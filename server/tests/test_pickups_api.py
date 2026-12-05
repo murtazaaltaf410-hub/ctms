@@ -122,3 +122,22 @@ async def test_deleting_the_student_deletes_their_pin(client, con, live_app, mak
     uid = (await client.get("/api/v1/me", headers=student)).json()["id"]
     await delete_account(uid)
     assert await con.fetchval("select count(*) from public.pickup_requests") == 0
+
+
+async def test_student_sees_when_the_driver_received_the_pin(
+    client, live_app, driver_with_bus, start_trip, google_login
+):
+    driver = await driver_with_bus()
+    student = bearer((await google_login("s1", "s1@gmail.com"))["access_token"])
+    made = await client.post("/api/v1/pickups", json=pin(driver["route"]["id"], 700), headers=student)
+    assert made.status_code == 201 and made.json()["seen_at"] is None
+    assert (await client.get("/api/v1/me/pickup", headers=student)).json()["seen_at"] is None
+
+    trip = await start_trip(driver, {"direction": "to_campus"})
+    listed = await client.get(f"/api/v1/trips/{trip['id']}/pickups", headers=driver["headers"])
+    assert [i["id"] for i in listed.json()["items"]] == [made.json()["id"]]
+    seen = (await client.get("/api/v1/me/pickup", headers=student)).json()["seen_at"]
+    assert seen is not None
+    # Later loads keep the first time.
+    await client.get(f"/api/v1/trips/{trip['id']}/pickups", headers=driver["headers"])
+    assert (await client.get("/api/v1/me/pickup", headers=student)).json()["seen_at"] == seen

@@ -22,7 +22,7 @@ from app.live.conn import live_conn
 from app.live.hooks import TripEvent, emit_trip
 from app.live.hub import broadcast
 from app.live.messages import bus_status, trip_ended, trip_started
-from app.live.state import BusLive, RouteGeom, get_live
+from app.live.state import BusLive, RouteGeom, StopReport, delay_seconds, get_live
 from app.live.writer import get_writer
 from app.modules.alerts.engine import JOURNEY_TAG
 from app.modules.pickups.decisions import flag_unknown_pickups
@@ -34,7 +34,7 @@ log = logging.getLogger("ctms.trips")
 
 TRIP_SELECT = """
 select t.id, t.bus_id, t.driver_id, t.route_id, t.schedule_id, t.type, t.direction, t.status, t.note,
-       t.started_at, t.ended_at, t.closed_by, t.moved_at, t.arrived_at, t.distance_m, t.last_fix_at,
+       t.delayed_since, t.started_at, t.ended_at, t.closed_by, t.moved_at, t.arrived_at, t.distance_m, t.last_fix_at,
        b.label as bus_label, r.name as route_name, r.polyline, r.cum_dist_m,
        s.departure_time
   from public.trips t
@@ -57,11 +57,13 @@ def _scheduled_departure(app: Any, row: asyncpg.Record) -> datetime | None:
 
 
 def trip_out(app: Any, row: asyncpg.Record) -> TripOut:
+    delay = delay_seconds(row["status"], row["delayed_since"], clock.now())
     return TripOut(
         id=row["id"], bus_id=row["bus_id"], bus_label=row["bus_label"], route_id=row["route_id"],
         route_name=row["route_name"], driver_id=row["driver_id"], schedule_id=row["schedule_id"],
         type=row["type"], direction=row["direction"], scheduled_departure=_scheduled_departure(app, row),
-        status=row["status"],
+        status=row["status"], delay_seconds=delay,
+        delayed_since=row["delayed_since"] if delay is not None else None,
         note=row["note"], started_at=row["started_at"], ended_at=row["ended_at"], closed_by=row["closed_by"],
         moved_at=row["moved_at"], arrived_at=row["arrived_at"],
         distance_m=round(row["distance_m"], 1), last_fix_at=row["last_fix_at"],
@@ -81,6 +83,7 @@ def bus_from_row(app: Any, row: asyncpg.Record) -> BusLive:
         bus_label=row["bus_label"], route=route,
         started_at=row["started_at"], trip_type=row["type"], direction=row["direction"],
         scheduled_departure=_scheduled_departure(app, row), status=row["status"], note=row["note"],
+        delayed_since=row["delayed_since"],
         distance_m=float(row["distance_m"] or 0.0), moved_at=row["moved_at"],
     )
 
@@ -99,9 +102,16 @@ async def load_bus(app: Any, con: asyncpg.Connection, row: asyncpg.Record) -> Bu
     tie = float(app.state.settings_store.get_cached("snap_tie_tolerance_m"))
     order = "desc" if row["direction"] == "from_campus" else "asc"
     stops = await con.fetch(
-        f"select id, lat, lng from public.stops where route_id = $1 and active order by sequence {order}",  # noqa: S608
+        f"select id, name, lat, lng from public.stops where route_id = $1 and active order by sequence {order}",  # noqa: S608
         row["route_id"],
     )
+    bus.stop_names = [(s["id"], s["name"], s["lat"], s["lng"]) for s in stops]
+    event = await con.fetchrow(
+        """select started_at, reason, note, lat, lng, reported_at from public.stop_events
+            where trip_id = $1 and ended_at is null""", row["id"])
+    if event is not None:
+        bus.stop_open = True
+        bus.stop_report = StopReport.from_event(event, bus.nearest_stop_name(event["lat"], event["lng"]))
     if row["direction"] == "from_campus" and stops:
         # Travel order is descending sequence, so its last stop has the LOWEST sequence.
         bus.last_stop = (stops[-1]["lat"], stops[-1]["lng"])
@@ -151,6 +161,9 @@ async def start_trip(app: FastAPI, con: asyncpg.Connection, driver_id: UUID, rou
     )
     if bus is None:
         raise NotFound("No active bus is linked to this driver")
+    if route_id is not None and route_id != bus["default_route_id"]:
+        # Drivers do not choose: they run the route the admin set on their bus (students are approved for it).
+        raise ValidationFailed("route_id: drivers can only run the route assigned to their bus")
     explicit = route_id is not None
     route_id = route_id or bus["default_route_id"]
     usable = route_id is not None and await con.fetchval(
@@ -250,15 +263,26 @@ def inside_arrival_zone(app: Any, bus: BusLive) -> bool:
 
 
 async def set_status(app: FastAPI, con: asyncpg.Connection, row: asyncpg.Record, status: str,
-                     note: str | None) -> None:
+                     note: str | None, *, since: datetime | None = None) -> None:
+    """Set the status and note and broadcast `bus_status`. Leaving on_time starts the delay clock at
+    `since` (default now); delayed <-> breakdown keeps it running; back to on_time clears it."""
     note = note or None
-    await con.execute("update public.trips set status = $2, note = $3 where id = $1", row["id"], status, note)
+    delayed_since = await con.fetchval(
+        """update public.trips
+              set status = $2, note = $3,
+                  delayed_since = case when $2 = 'on_time' then null
+                                       when status = 'on_time' or delayed_since is null then $4
+                                       else delayed_since end
+            where id = $1
+        returning delayed_since""",
+        row["id"], status, note, since or clock.now(),
+    )
     live = get_live(app)
     bus = live.by_trip(row["id"])
     if bus is None:
         bus = await load_bus(app, con, row)
         live.add(bus)
-    bus.status, bus.note = status, note
+    bus.status, bus.note, bus.delayed_since = status, note, delayed_since
     await broadcast(app, bus_status(bus), bus.route_id)
     await emit_trip(app, TripEvent(row["id"], row["bus_id"], row["route_id"], "status"))
 

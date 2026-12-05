@@ -273,3 +273,66 @@ async def test_alert_threshold_is_a_setting(scene, app, con):
     await scene.stay(80)
     await scene.tick()
     assert len(await scene.events()) == 1
+
+
+async def test_stop_report_says_where_and_why_and_the_delay_counts_from_the_stop(scene, app):
+    started = scene.clock.current   # last moving fix: the stop is counted from here
+    await scene.stay(AFTER_S + 20)
+    await scene.tick()
+    live = await scene.live()
+    report = live["stop_report"]
+    assert report["reason"] is None and report["reported_at"] is None
+    assert report["nearest_stop_name"] == "Stop 1"   # the bus stands 100 m along, the first stop is at 0 m
+    assert abs(report["lat"] - live["lat"]) < 1e-6 and abs(report["lng"] - live["lng"]) < 1e-6
+    assert live["delay_seconds"] == int((scene.clock.current - started).total_seconds())
+    status = [m for m in scene.ws.sent if m["type"] == "bus_status"][-1]
+    assert status["stop_report"]["nearest_stop_name"] == "Stop 1" and status["delay_seconds"] == live["delay_seconds"]
+
+    r = await scene.client.post(f"{API}/trips/{scene.trip['id']}/stop-reason",
+                                json={"reason": "traffic", "note": "Jam at the bridge"},
+                                headers=scene.driver["headers"])
+    assert r.status_code == 200, r.text
+    assert r.json()["lat"] == report["lat"] and r.json()["reported_at"] is not None
+    report = (await scene.live())["stop_report"]
+    assert (report["reason"], report["note"]) == ("traffic", "Jam at the bridge") and report["reported_at"]
+    # The broadcast for the reason already carries it (admins see it live).
+    status = [m for m in scene.ws.sent if m["type"] == "bus_status"][-1]
+    assert status["stop_report"]["reason"] == "traffic"
+
+    # Moving again closes the episode: the report goes away, the driver's reason/status stays.
+    scene.clock.advance(10)
+    await scene.fix(160, speed=7.0)
+    live = await scene.live()
+    assert live["stop_report"] is None and live["status"] == "delayed" and live["delay_seconds"] > 0
+    assert [m for m in scene.ws.sent if m["type"] == "bus_status"][-1]["stop_report"] is None
+
+
+async def test_stop_report_survives_a_restart(scene, app):
+    await scene.stay(AFTER_S + 20)
+    await scene.tick()
+    get_live(app).buses.clear()
+    await rebuild_live(app)
+    await scene.fix(100, speed=0.0)   # stored fixes are written in batches; report a fresh stationary one
+    live = await scene.live()
+    assert live["stop_report"]["nearest_stop_name"] == "Stop 1" and live["delay_seconds"] is not None
+
+
+async def test_active_trip_carries_the_delay_for_the_driver(scene):
+    r = await scene.client.post(f"{API}/trips/{scene.trip['id']}/status", json={"status": "delayed"},
+                                headers=scene.driver["headers"])
+    assert r.status_code == 204
+    scene.clock.advance(125)
+    active = (await scene.client.get(f"{API}/trips/active", headers=scene.driver["headers"])).json()
+    assert active["delay_seconds"] == 125 and active["delayed_since"]
+    # delayed -> breakdown keeps counting; on_time clears it.
+    await scene.client.post(f"{API}/trips/{scene.trip['id']}/status", json={"status": "breakdown"},
+                            headers=scene.driver["headers"])
+    scene.clock.advance(5)
+    assert (await scene.client.get(f"{API}/trips/active", headers=scene.driver["headers"])).json()[
+        "delay_seconds"] == 130
+    await scene.client.post(f"{API}/trips/{scene.trip['id']}/status", json={"status": "on_time"},
+                            headers=scene.driver["headers"])
+    active = (await scene.client.get(f"{API}/trips/active", headers=scene.driver["headers"])).json()
+    assert (active["delay_seconds"], active["delayed_since"]) == (None, None)
+    eta = (await scene.client.get(f"{API}/me/eta", headers=scene.student)).json()
+    assert eta["etas"][0]["delay_seconds"] is None

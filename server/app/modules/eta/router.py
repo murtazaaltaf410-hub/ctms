@@ -32,6 +32,8 @@ class BusEta(ApiModel):
     state: str = Field(description="live | stopped | stale | offline")
     status: str
     note: str | None
+    delay_seconds: int | None = Field(default=None, description="Seconds since the trip left on_time; null on time")
+    delayed_since: UtcDateTime | None = Field(default=None, description="When the trip left on_time")
     passed: bool = Field(description="The bus is already beyond this stop on this trip")
     eta_seconds: int | None = Field(description="null when passed; at most eta_display_cap_s")
     capped: bool = Field(description="True when the real ETA exceeds the cap (show '30+ min')")
@@ -71,7 +73,9 @@ def bus_eta(app, bus, d_target: float | None, now: datetime) -> BusEta | None:
     thresholds = {k: get(k) for k in ("stale_after_s", "offline_after_s", "stopped_speed_mps")}
     eta = compute_eta(d_target, bus.along_m, bus.ema_speed_mps, v_min_mps=get("eta_v_min_kmh") / 3.6,
                       cap_s=get("eta_display_cap_s"), passed_tolerance_m=get("eta_passed_tolerance_m"))
+    delay = bus.delay_seconds(now)
     return BusEta(
+        delay_seconds=delay, delayed_since=bus.delayed_since if delay is not None else None,
         bus_id=bus.bus_id, trip_id=bus.trip_id, label=bus.bus_label, state=classify(bus, now, **thresholds),
         status=bus.status, note=bus.note, passed=eta.passed, eta_seconds=eta.eta_seconds, capped=eta.capped,
         distance_m=eta.distance_m, trip_type=bus.trip_type, scheduled_departure=bus.scheduled_departure,

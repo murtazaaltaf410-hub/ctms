@@ -17,7 +17,6 @@ from pydantic import Field, model_validator
 from app import clock
 from app.db import Conn
 from app.deps import CurrentUser, require_role
-from app.live.state import get_live
 from app.modules.trips import service
 from app.modules.trips import stops as stops_service
 from app.schemas import ApiModel, UtcDateTime
@@ -37,6 +36,9 @@ class StopEventOut(ApiModel):
     note: str | None
     auto_marked: bool = Field(description="The server set the trip to delayed/'Stopped' itself")
     driver_notified_at: UtcDateTime | None
+    lat: float | None = Field(default=None, description="Where the bus stood when the stop began")
+    lng: float | None = None
+    reported_at: UtcDateTime | None = Field(default=None, description="When the driver gave the reason")
 
 
 class StopReasonIn(ApiModel):
@@ -82,9 +84,6 @@ async def post_stop_reason(trip_id: UUID, body: StopReasonIn, request: Request, 
     stays until the driver changes the status; it is not cleared when the bus moves."""
     trip = await service.owned_active_trip(con, user.id, trip_id)
     row = await stops_service.record_reason(request.app, con, trip, body.reason, body.note, clock.now())
-    bus = get_live(request.app).by_trip(trip_id)
-    if bus is not None:
-        bus.stop_open = True
     return _out(row)
 
 

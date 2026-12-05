@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
+from app import clock
 from app.live.state import BusLive
 from app.schemas import iso_utc
 
@@ -21,8 +22,14 @@ def bus_position(bus: BusLive) -> dict:
 
 
 def bus_status(bus: BusLive) -> dict:
+    """Status, note and delay of a bus, plus its open stop report (admins show where it stopped).
+
+    `delayed_since` lets a client keep counting the delay minutes between messages."""
+    delay = bus.delay_seconds(clock.now())
     return {"type": "bus_status", "bus_id": str(bus.bus_id), "trip_id": str(bus.trip_id),
-            "status": bus.status, "note": bus.note}
+            "status": bus.status, "note": bus.note, "delay_seconds": delay,
+            "delayed_since": iso_utc(bus.delayed_since) if delay is not None else None,
+            "stop_report": bus.stop_report.to_json() if bus.stop_report else None}
 
 
 def trip_started(bus_id: UUID, trip_id: UUID) -> dict:

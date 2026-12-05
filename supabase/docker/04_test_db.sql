@@ -17,3 +17,7 @@ set ctms.seed_demo = 'off';
 \i /ctms/migrations/0007_driver_accounts.sql
 \i /ctms/migrations/0008_students.sql
 \i /ctms/migrations/0009_journey.sql
+\i /ctms/migrations/0010_driver_route_assignments.sql
+\i /ctms/migrations/0011_identity_card.sql
+\i /ctms/migrations/0012_stop_alerts_pickup_decisions.sql
+\i /ctms/migrations/0013_delay_stop_report_pickup_seen.sql

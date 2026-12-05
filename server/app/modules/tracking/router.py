@@ -75,6 +75,17 @@ class LocationsOut(ApiModel):
     rejected: list[RejectedFix]
 
 
+class StopReportOut(ApiModel):
+    reason: Literal["waiting_for_student", "traffic", "breakdown", "fuel", "police_check", "other"] | None = Field(
+        description="The driver's reason; null until given")
+    note: str | None
+    lat: float | None = Field(description="Where the bus stood when the stop began")
+    lng: float | None
+    nearest_stop_name: str | None = Field(description="Route stop closest to lat/lng")
+    started_at: UtcDateTime = Field(description="Since when the bus has not moved")
+    reported_at: UtcDateTime | None = Field(description="When the driver gave the reason")
+
+
 class LiveBus(ApiModel):
     bus_id: UUID
     label: str
@@ -88,6 +99,9 @@ class LiveBus(ApiModel):
     speed: float | None = Field(description="Smoothed speed, m/s")
     status: str
     note: str | None
+    delay_seconds: int | None = Field(description="Seconds since the trip left on_time; null when on time")
+    delayed_since: UtcDateTime | None = Field(description="When the trip left on_time; null when on time")
+    stop_report: StopReportOut | None = Field(description="The open stop episode (where and why), else null")
     last_fix_at: UtcDateTime = Field(description="Server receive time of the live fix")
     recorded_at: UtcDateTime = Field(description="Phone time of the live fix")
     state: str = Field(description="live | stopped | stale | offline")
@@ -169,11 +183,15 @@ async def live_buses(request: Request, user: AuthUser, con: Conn) -> list[LiveBu
     for bus in get_live(request.app).buses.values():
         if not bus.has_position or (only_route is not None and bus.route_id != only_route):
             continue
+        delay = bus.delay_seconds(now)
+        report = bus.stop_report
         out.append(LiveBus(
             bus_id=bus.bus_id, label=bus.bus_label, trip_id=bus.trip_id, route_id=bus.route_id,
             route_name=bus.route.name, direction=bus.direction, lat=bus.lat, lng=bus.lng, heading=bus.heading,
             speed=None if bus.ema_speed_mps is None else round(bus.ema_speed_mps, 2), status=bus.status,
-            note=bus.note, last_fix_at=bus.received_at, recorded_at=bus.recorded_at,
+            note=bus.note, delay_seconds=delay, delayed_since=bus.delayed_since if delay is not None else None,
+            stop_report=None if report is None else StopReportOut(**report.__dict__),
+            last_fix_at=bus.received_at, recorded_at=bus.recorded_at,
             state=classify(bus, now, **thresholds), clock_skew_s=bus.clock_skew_s,
         ))
     return sorted(out, key=lambda b: b.label)

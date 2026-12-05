@@ -1,4 +1,5 @@
 import '../core/models/json.dart';
+import '../core/models/live_bus.dart';
 
 /// Server → client messages on `/api/v1/ws/live` (API spec p.6). All flat.
 sealed class LiveMessage {
@@ -19,6 +20,9 @@ sealed class LiveMessage {
       busId: json['bus_id'] as String,
       status: json['status'] as String,
       note: json['note'] as String?,
+      delaySeconds: json['delay_seconds'] as int?,
+      delayedSince: parseTimeOrNull(json['delayed_since']),
+      stopReport: StopReport.tryParse(json['stop_report']),
     ),
     'trip_started' => TripStartedMessage(
       busId: json['bus_id'] as String,
@@ -64,11 +68,17 @@ class BusStatusMessage extends LiveMessage {
     required this.busId,
     required this.status,
     required this.note,
+    this.delaySeconds,
+    this.delayedSince,
+    this.stopReport,
   });
 
   final String busId;
   final String status;
   final String? note;
+  final int? delaySeconds;
+  final DateTime? delayedSince;
+  final StopReport? stopReport;
 }
 
 class TripStartedMessage extends LiveMessage {

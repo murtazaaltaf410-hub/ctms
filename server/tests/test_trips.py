@@ -47,8 +47,14 @@ async def test_start_with_explicit_route(client, con, live_app, driver_with_bus,
         "insert into public.driver_route_assignments (driver_id, route_id) values ($1, $2)",
         driver["driver_id"], other["id"],
     )
+    # Assigned to the driver is not enough: drivers run only the route set on their bus (no choosing).
     resp = await client.post("/api/v1/trips/start", json={"route_id": str(other["id"])}, headers=driver["headers"])
-    assert resp.status_code == 201 and resp.json()["route_id"] == str(other["id"])
+    assert resp.status_code == 400 and resp.json()["error"]["code"] == "VALIDATION_ERROR"
+    assert await con.fetchval("select count(*) from public.trips where bus_id = $1", driver["bus_id"]) == 0
+    # Naming the bus's own route is accepted (older apps send it).
+    resp = await client.post("/api/v1/trips/start", json={"route_id": str(driver["route"]["id"])},
+                             headers=driver["headers"])
+    assert resp.status_code == 201 and resp.json()["route_id"] == str(driver["route"]["id"])
 
 
 async def test_driver_lists_only_assigned_routes(client, con, live_app, driver_with_bus, make_route, google_login):
@@ -167,8 +173,12 @@ async def test_status_update_broadcasts_and_validates(client, con, live_app, dri
         f"/api/v1/trips/{trip['id']}/status", json={"status": "delayed", "note": "Traffic"}, headers=driver["headers"]
     )
     assert resp.status_code == 204
-    assert ws.sent == [{"type": "bus_status", "bus_id": trip["bus_id"], "trip_id": trip["id"], "status": "delayed",
-                       "note": "Traffic"}]
+    assert len(ws.sent) == 1
+    sent = ws.sent[0]
+    assert {k: sent[k] for k in ("type", "bus_id", "trip_id", "status", "note", "stop_report")} == {
+        "type": "bus_status", "bus_id": trip["bus_id"], "trip_id": trip["id"], "status": "delayed",
+        "note": "Traffic", "stop_report": None}
+    assert sent["delay_seconds"] == 0 and sent["delayed_since"]
     assert hook_log["trip"][-1].kind == "status"
     row = await con.fetchrow("select status, note from public.trips where id = $1", trip["id"])
     assert (row["status"], row["note"]) == ("delayed", "Traffic")
