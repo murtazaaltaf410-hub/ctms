@@ -6,6 +6,7 @@ import Home from "./Home";
 const client = vi.hoisted(() => ({ get: vi.fn(), listAll: vi.fn() }));
 vi.mock("../../api/client", () => client);
 vi.mock("./BusCard", () => ({ default: () => <p>Bus card</p> }));
+vi.mock("./FeeBanner", () => ({ default: () => null }));
 
 function renderHome() { return render(<MemoryRouter><Home /></MemoryRouter>); }
 

@@ -97,6 +97,63 @@ export interface BusCard {
   valid_until: string;
   signature: string;
   qr_payload: string;
+  fee_status: FeeStatus;
+  fee_overdue_since: string | null;
+}
+
+// Student monthly fees (ADR-12). Money is integer paise; `period` is the 1st of a month (YYYY-MM-01).
+export type FeeStatus = "no_fee" | "paid" | "due" | "overdue";
+
+export interface FeeDue {
+  id: string;
+  period: string;
+  amount_paise: number;
+  status: "due" | "paid" | "waived";
+  paid_via: "razorpay" | "cash" | null;
+  settled_at: string | null;
+  overdue: boolean;
+}
+
+export interface PayablePeriod {
+  period: string;
+  amount_paise: number;
+  required: boolean;
+}
+
+export interface MyFees {
+  fee_status: FeeStatus;
+  currency: string;
+  monthly_fee_paise: number | null;
+  due_day: number;
+  grace_days: number;
+  dues: FeeDue[];
+  payable_periods: PayablePeriod[];
+}
+
+export interface FeeOrder {
+  order_id: string;
+  provider: "razorpay";
+  key_id: string;
+  provider_order_id: string;
+  amount_paise: number;
+  currency: string;
+  name: string;
+  description: string;
+  prefill: { email: string | null; contact: string | null };
+}
+
+export interface FeeReceipt {
+  due_id: string;
+  student_name: string;
+  enrollment_no: string | null;
+  route_name: string | null;
+  period: string;
+  amount_paise: number;
+  currency: string;
+  paid_via: "razorpay" | "cash";
+  provider_payment_id: string | null;
+  cash_receipt_no: string | null;
+  settled_at: string;
 }
 
 export interface Registration {

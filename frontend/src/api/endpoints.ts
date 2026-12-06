@@ -23,6 +23,10 @@ export const paths = {
   myBus: "/me/bus",
   myEta: "/me/eta",
   busCard: "/me/bus-card",
+  fees: "/me/fees",
+  feeOrders: "/me/fees/orders",
+  feeVerify: (orderId: string) => `/me/fees/orders/${orderId}/verify`,
+  feeReceipt: (dueId: string) => `/me/fees/receipts/${dueId}`,
 
   // Admin CRUD & reporting endpoints
   buses: "/admin/buses",

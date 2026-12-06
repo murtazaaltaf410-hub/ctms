@@ -6,6 +6,7 @@ import type { BusEta, MyBus, MyEta, RouteDto } from "../../api/types";
 import { ago, isStale, localTime, statusText } from "../../lib";
 import { useLive } from "../../live/liveStore";
 import BusCard from "./BusCard";
+import FeeBanner from "./FeeBanner";
 
 function etaMinutes(eta: BusEta) {
   if (eta.eta_seconds === null || eta.passed) return "Passed";
@@ -51,6 +52,7 @@ export default function Home() {
     <main className="page student-home">
       <p className="section-label">NORTH CAMPUS · LIVE</p>
       <h1>Your next bus</h1>
+      <FeeBanner />
       {error && <p className="error" role="alert">Bus information could not be loaded. Please try again.</p>}
       {!eta && !error && <p className="muted">Loading your route…</p>}
       {eta && !next && (

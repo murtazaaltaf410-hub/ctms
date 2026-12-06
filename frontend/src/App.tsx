@@ -6,6 +6,7 @@ import LoginPage from "./auth/LoginPage";
 import Layout from "./components/Layout";
 import MapPage from "./features/student/MapPage";
 import HomePage from "./features/student/Home";
+import FeesPage from "./features/student/Fees";
 import { RoutesPage, AnnouncementsPage } from "./features/student/InfoPage";
 import AdminPage from "./features/admin/AdminPage";
 import DriverPage from "./features/driver/DriverPage";
@@ -32,6 +33,7 @@ export default function App() {
               <Route path="/map" element={<MapPage />} />
               <Route path="/routes" element={<RoutesPage />} />
               <Route path="/announcements" element={<AnnouncementsPage />} />
+              <Route path="/fees" element={<FeesPage />} />
             </Route>
             <Route path="/driver/*" element={<RequireRole roles={["driver"]}><DriverPage /></RequireRole>} />
             <Route path="/admin/*" element={<RequireRole roles={["admin"]}><AdminPage /></RequireRole>} />
