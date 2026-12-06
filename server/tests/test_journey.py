@@ -384,7 +384,10 @@ async def test_x9_settings_read_write_and_validation(app, client, con, admin):
                                       "last_stop_radius_m": 120}, headers=headers)
     assert put.status_code == 200, put.text
     assert put.json() == {"alert_radius_m": 500, "campus_lat": 34.131, "campus_lng": 74.837,
-                          "campus_radius_m": 200, "last_stop_radius_m": 120}
+                          "campus_radius_m": 200, "last_stop_radius_m": 120,
+                          # ADR-12 fee settings (seeded by migration 0015; payments_enabled is unseeded)
+                          "payments_enabled": False, "fee_due_day": 1, "fee_grace_days": 10,
+                          "fee_max_months_ahead": 1, "fee_reminder_lead_days": 3, "fee_start_period": None}
     store = app.state.settings_store
     assert store.get_cached("campus_lat") == 34.131 and store.get_cached("campus_radius_m") == 200
     assert await con.fetchval("select count(*) from public.audit_log where action = 'settings.update'") == 4

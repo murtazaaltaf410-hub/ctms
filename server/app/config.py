@@ -169,6 +169,35 @@ class Settings(BaseSettings):
     stopped_alert_after_s: float = 300       # bus stationary this long: auto "Stopped" status + driver prompt
     stop_alert_check_s: float = 30           # how often the stop-alert job runs
 
+    # --- Student fees via Razorpay (ADR-12, migration 0015) ------------------------
+    # Settings-table keys; payments_enabled false = fee endpoints 404, card fee status no_fee.
+    payments_enabled: bool = False
+    fee_due_day: int = 1                     # 1..28: day of the month a due falls due
+    fee_grace_days: int = 10                 # FEE DUE turns overdue this many days after the due day
+    fee_max_months_ahead: int = 1            # future months a student may pay in advance
+    fee_reminder_lead_days: int = 3          # "grace ending" reminder this many days before overdue
+    # ISO date, 1st of the month billing begins; no dues before it. None = no dues are created at all.
+    fee_start_period: str | None = None
+    fee_currency: str = "INR"
+    payment_order_ttl_s: int = 1800          # an unpaid order is reused for the same months, then expired
+    fee_reconcile_interval_s: int = 300
+    rate_fee_order_per_user: int = 5         # POST /me/fees/orders
+    rate_fee_order_per_user_window_s: int = 60
+    rate_payment_webhook_per_ip: int = 120   # POST /payments/razorpay/webhook
+    rate_payment_webhook_per_ip_window_s: int = 60
+    # Secrets (env only, never in the settings table or a response). Only razorpay_key_id is public.
+    razorpay_key_id: str | None = None
+    razorpay_key_secret: str | None = None
+    razorpay_webhook_secret: str | None = None
+    razorpay_api_base: str = "https://api.razorpay.com/v1"
+    razorpay_timeout_s: float = 10
+    payment_display_name: str = "University of Kashmir – Transport"  # checkout `name`
+    # Bus in-charge card scanning (plan Amendment A).
+    rate_bus_scan_per_user: int = 60         # POST /staff/bus-card/scan
+    rate_bus_scan_per_user_window_s: int = 60
+    card_scan_retention_days: int = 180
+    card_scan_photo_window_s: int = 600      # a scanner may load the student's photo this long after a scan
+
     # --- Phase 9: GET /api/v1/config (runbook: minimum supported app version) ------
     # Also overridable per environment with a `min_app_version` row in the settings table.
     min_app_version: str = "1.0.0"
@@ -225,6 +254,11 @@ class Settings(BaseSettings):
             problems.append("FCM_CREDENTIALS must be set")
         if not self.google_directions_key:
             problems.append("GOOGLE_DIRECTIONS_KEY must be set")
+        if self.payments_enabled:
+            # PUT /admin/settings can still enable payments at runtime: the order endpoint re-checks (503).
+            for name in ("razorpay_key_id", "razorpay_key_secret", "razorpay_webhook_secret"):
+                if not getattr(self, name):
+                    problems.append(f"{name.upper()} must be set when PAYMENTS_ENABLED=true")
         if problems:
             raise ValueError(f"Invalid configuration for APP_ENV={self.app_env}: " + "; ".join(problems))
         return self

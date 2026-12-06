@@ -65,6 +65,17 @@ Status: PLAN, nothing implemented yet. Written 2026-12-06. Every phase is self-c
 - A "Scan next" button supports quick boarding.
 - An admin can open the scan log from the student detail.
 
+**Scanner package (Context7 `/juliansteenbakker/mobile_scanner`, looked up 2026-12-06):**
+- Use `mobile_scanner` **7.x** (7.5.0 latest). Plugin `minSdk` is 23, and the app already uses 23. Keep the **bundled** ML Kit model (+3–10 MB, works offline). Do NOT set `useUnbundled`. The plugin manifest merges the CAMERA permission, and `start()` requests it at runtime; don't add `permission_handler`.
+- **API**:
+  - `MobileScannerController(formats: const [BarcodeFormat.qrCode], detectionSpeed: DetectionSpeed.noDuplicates, facing: CameraFacing.back)`
+  - `MobileScanner(controller:, onDetect: (BarcodeCapture c) => c.barcodes.firstOrNull?.rawValue, errorBuilder: (context, MobileScannerException e) => …)`. On denial, `e.errorCode == MobileScannerErrorCode.permissionDenied`; offer `Geolocator.openAppSettings()`.
+  - One-shot scanning: a `_handled` guard plus `await controller.stop()` before the API call, then `controller.start()` to scan the next card.
+  - `useAppLifecycleState` defaults to true; don't add your own lifecycle observer.
+- **Tests:** put the scanner behind a Riverpod `scanCodeSourceProvider` (a builder taking `onCode`). Tests override it with a fake button that emits a code. There is no platform channel in `flutter test`, so never build a real controller in tests.
+- **Anti-patterns:** these are ≤v6 APIs and must not be used: `errorBuilder(ctx, err, child)`, `placeholderBuilder(ctx, child)`, `overlay:`, `onPermissionSet`, `onScannerStarted`, `cameraFacingOverride`, the ValueNotifier getters. Also never call `start()` before the widget attaches, and never use two controllers.
+- The draft `allowed-apis.md` entry goes under `## App (Flutter, Dart)`. The Phase 4 agent writes it, using the API list above.
+
 **Limitation (tell the user):** the card signature key is server-only, so scanning needs connectivity. There is no offline verification. A scan without network shows "No connection, cannot verify".
 
 ## Phase 0: documentation discovery (DONE, consolidated here)

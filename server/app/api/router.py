@@ -58,3 +58,8 @@ from app.modules.identity.people import router as people_router  # noqa: E402
 
 api_router.include_router(buscard_router)
 api_router.include_router(people_router)
+
+# --- ADR-12: student fees (Razorpay) and the payment webhook (no auth, HMAC-verified) ----
+from app.modules.fees.router import router as fees_router  # noqa: E402
+
+api_router.include_router(fees_router)

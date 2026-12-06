@@ -59,8 +59,10 @@ async def add_student_profile(
     if route_id is None:
         route_id = await con.fetchval("select id from public.routes order by ctid limit 1")
     await con.execute(
-        """insert into public.student_profiles (user_id, full_name, phone, department, route_id, status, bus_id)
-           values ($1, $2, $3, $4, $5, $6, $7) on conflict (user_id) do nothing""",
+        """insert into public.student_profiles (user_id, full_name, phone, department, route_id, status, bus_id,
+                                                approved_at)
+           values ($1, $2, $3, $4, $5, $6, $7, case when $6 = 'approved' then now() end)
+           on conflict (user_id) do nothing""",
         user_id, name or "Test Student", phone, department, route_id, status, bus_id if status == "approved" else None,
     )
 

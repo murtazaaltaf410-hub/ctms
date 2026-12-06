@@ -62,6 +62,13 @@ services:
         sync: false
       - key: SEED_ADMIN_EMAIL
         sync: false
+      # Student fees (ADR-12). Required when PAYMENTS_ENABLED=true; only the key id is ever sent to clients.
+      - key: RAZORPAY_KEY_ID
+        sync: false
+      - key: RAZORPAY_KEY_SECRET
+        sync: false
+      - key: RAZORPAY_WEBHOOK_SECRET
+        sync: false
       # --- optional ---
       - key: MIN_APP_VERSION
         value: 1.0.0

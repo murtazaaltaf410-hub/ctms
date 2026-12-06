@@ -314,3 +314,22 @@ P7 notes for P8:
 | Package / API | Usage in `frontend/` | Source |
 |---|---|---|
 | **qrcode** | `QRCode.toDataURL(qr_payload, { width: 168, margin: 1, errorCorrectionLevel: "M" })` renders the signed bus-card payload as a local image. The payload is returned by the CTMS API; it is never added to Cache Storage. | **UNCONFIRMED:** https://github.com/soldair/node-qrcode#todataurltext-options-cberror-url |
+
+## Razorpay (ADR-12) — server via httpx; no `razorpay` Python SDK (it is sync)
+
+| API | Usage | Source |
+|---|---|---|
+| **Create order** | `POST https://api.razorpay.com/v1/orders`, Basic auth `key_id:key_secret` (`httpx.AsyncClient(auth=(key_id, key_secret))`). Body `amount` int paise (>= 100), `currency: "INR"`, `receipt` (<= 40 ASCII chars; we send our order id hex), `notes` (<= 15 pairs, <= 256 chars each). Response `id` (`order_...`), `status` `created\|attempted\|paid`, `amount_paid`, `amount_due`. **No idempotency header.** | https://razorpay.com/docs/api/orders/create/ |
+| **Order payments** | `GET /v1/orders/{id}/payments` -> `items[]` with `status` `created\|authorized\|captured\|refunded\|failed`. Auto-capture is on by default: treat `captured` (or order `paid`) as success, never `authorized` | https://razorpay.com/docs/payments/payments/capture-settings/ |
+| **Checkout signature** | `hmac.new(key_secret, f"{order_id}\|{payment_id}", sha256).hexdigest()` compared with `hmac.compare_digest`. `order_id` is the one WE stored, never the client's | Razorpay standard integration steps; ctx7 `/razorpay/razorpay-python` (`utility.py`) |
+| **Webhook** | Header `X-Razorpay-Signature` = HMAC-SHA256 of the **raw body** (`await request.body()`) with the **webhook secret** (not key_secret). Dedupe on `x-razorpay-event-id`; events repeat and arrive out of order; Razorpay retries non-2xx for up to 24 h, then disables the webhook. Events: `order.paid` (`payload.order.entity` + `payload.payment.entity`), `payment.captured`, `payment.failed` (`payload.payment.entity.{id,order_id,amount,status,method,notes}`), `refund.processed` (`payload.refund.entity.payment_id`) | Razorpay webhooks docs |
+| **httpx Basic auth / MockTransport** | `httpx.AsyncClient(auth=(user, password), transport=...)`; tests use `httpx.MockTransport(handler)` | ctx7 `/encode/httpx` (quickstart Authentication; advanced/transports) |
+| **Flutter** | `razorpay_flutter: ^1.4.7` (Android/iOS only, **not web**): `Razorpay()`, `.on(Razorpay.EVENT_PAYMENT_SUCCESS\|EVENT_PAYMENT_ERROR\|EVENT_EXTERNAL_WALLET, cb)`, `.open({key, amount, order_id, name, description, prefill:{contact,email}, theme:{color}})`, `.clear()` in dispose. `PaymentSuccessResponse{paymentId, orderId?, signature?}`, `PaymentFailureResponse{code, message}`. ProGuard: `-keepattributes *Annotation*`, `-dontwarn com.razorpay.**`, `-keep class com.razorpay.** {*;}`, `-optimizations !method/inlining/`, `-keepclasseswithmembers class * { public void onPayment*(...); }` | pub.dev razorpay_flutter |
+| **Web (PWA)** | Script `https://checkout.razorpay.com/v1/checkout.js`; `new Razorpay({key, amount, currency, name, description, order_id, handler, prefill, notes, theme, modal:{ondismiss}})`, `rzp.on('payment.failed', r => r.error.{code,description,reason,metadata.order_id})`, `rzp.open()` | Razorpay web standard checkout docs |
+| **Test mode** | `rzp_test_...` keys; UPI `success@razorpay` / `failure@razorpay`; card `4100 2800 0000 1007`, any CVV, future expiry; webhook test OTP `754081`. Razorpay refuses localhost/ngrok webhook URLs: test against the Render staging URL | Razorpay test docs |
+| **Play policy** | Payments for physical services (transport) are exempt from Google Play Billing | https://support.google.com/googleplay/android-developer/answer/9858738 |
+
+Anti-patterns: verifying the webhook against re-serialised JSON; using key_secret for webhooks (or the
+webhook secret for checkout); trusting a client `order_id`/`amount`; marking dues paid without the HMAC;
+comparing signatures with `==`; `razorpay_flutter` on web; money as float (integer paise only); sending
+either secret to a client (only `key_id` is public).

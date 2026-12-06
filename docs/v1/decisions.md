@@ -244,3 +244,33 @@ Added after the Render pilot started. These go beyond the V1 PRD; no PRD non-goa
 Status: accepted 2026-11-11. iOS students use an installable PWA (no native iOS, no Apple account).
 Drivers stay Android-only; admins use desktop web later. Supersedes the "no web dashboard" non-goal
 for students only. Browser location is foreground-only; pickup alerts stay server-side.
+
+## ADR-12: Student monthly transport fees via Razorpay (payments are in scope)
+
+Status: accepted 2026-12-06 (user decisions in `docs/v1/plan-student-payments.md`). Reverses the PRD
+non-goal "Payments, seat booking or attendance." (`prd.txt`, "Non-goals for V1") for transport fees
+only; seat booking and attendance stay out of scope.
+
+- **Gateway:** Razorpay Standard Checkout (UPI, cards, netbanking) from the Flutter app (Android,
+  `razorpay_flutter`) and the student PWA (`checkout.js`). The server uses plain `httpx` (no sync SDK).
+- **Amount:** per route, `routes.monthly_fee_paise` (integer paise, null = no fee). Each month's due
+  is a `fee_dues` row whose amount is a snapshot of the route fee when the row is created.
+- **Who pays:** approved students only; dues start in the approval month (`student_profiles.approved_at`,
+  a new column: `reviewed_at` is also set on reject).
+- **Grace and card status:** due on `fee_due_day` (1..28), overdue `fee_grace_days` later (the approval
+  month's grace runs from the approval day). Card status `no_fee|paid|due|overdue` is derived, never
+  stored. Live tracking is never blocked.
+- **Offline:** admins record cash (receipt number) or a waiver (note); every change is audited.
+- **Settlement:** the server verifies the checkout HMAC against its OWN stored Razorpay order id; the
+  webhook (HMAC over the raw body, webhook secret, deduped on `x-razorpay-event-id`) and a reconcile job
+  are backups. `settle_order` is idempotent; an online payment for a due already settled sets
+  `payment_orders.needs_refund` and refunds are done in the Razorpay dashboard.
+- **Feature flag:** `payments_enabled` (settings table, fallback env `PAYMENTS_ENABLED`, default false).
+  While false the student fee endpoints answer 404 and card status is `no_fee`. The webhook keeps
+  processing verified events so payments already in flight still settle.
+- **Secrets:** `RAZORPAY_KEY_ID` (public), `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`: env only,
+  required outside dev when `PAYMENTS_ENABLED=true`; the order endpoint re-checks at runtime (503).
+- **New error codes:** 409 `ALREADY_PAID` (the fee is already paid or waived) and 503
+  `PAYMENT_UNAVAILABLE` (Razorpay failed or is not configured). A bad signature is 400 `VALIDATION_ERROR`.
+- **Bus in-charge scanning (Amendment A):** in-charges are `driver`-role users; scans are logged in
+  `card_scans` (180-day retention). Fee records themselves are financial records and kept indefinitely.

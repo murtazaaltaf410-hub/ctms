@@ -94,6 +94,10 @@ class NoSeat(AppError):
     status_code, code, message = 409, "NO_SEAT", "The bus has no free seat"
 
 
+class AlreadyPaid(AppError):
+    status_code, code, message = 409, "ALREADY_PAID", "This fee is already paid or waived"
+
+
 # 422
 class PolylineFailed(AppError):
     status_code, code, message = 422, "POLYLINE_FAILED", "Route could not be generated"
@@ -113,11 +117,16 @@ class DbUnavailable(AppError):
     status_code, code, message = 503, "DB_UNAVAILABLE", "Database temporarily unavailable; retry"
 
 
+class PaymentProviderError(AppError):
+    status_code, code, message = 503, "PAYMENT_UNAVAILABLE", "Online payment is unavailable; try again later"
+
+
 ERROR_CLASSES: tuple[type[AppError], ...] = (
     ValidationFailed, TokenExpired, TokenInvalid, InvalidCredentials, SessionReplaced,
     ForbiddenRole, NotYourTrip, RegistrationRequired, NotFound, TripAlreadyActive, LastAdmin, InUse, NoSeat,
+    AlreadyPaid,
     PolylineFailed,
-    RateLimited, DbUnavailable,
+    RateLimited, DbUnavailable, PaymentProviderError,
 )
 
 # Lost or refused DB connections (asyncpg errors.md; network errors are OSError/TimeoutError).

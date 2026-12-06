@@ -24,6 +24,7 @@ from app.db import Conn
 from app.errors import NoSeat, NotFound, ValidationFailed
 from app.live.hub import get_hub
 from app.modules.admin.common import AdminUser, Cursor, Limit, decode_cursor, page_limit, paginate
+from app.modules.fees.service import ensure_dues, load_rules, month_start, today_for
 from app.modules.students.autoassign import choose_bus, serving_candidates
 from app.modules.students.schemas import (
     AdminStudent,
@@ -218,11 +219,19 @@ async def _assign(request: Request, con: asyncpg.Connection, admin_id: UUID, stu
                 where bus_id = $1 and status = 'approved' and user_id <> $2""", bus_id, student_id)
         if assigned >= bus["capacity"]:
             raise NoSeat(f"{bus['label']} is full ({assigned} of {bus['capacity']} seats taken)")
+        now = clock.now()
         await con.execute(
             """update public.student_profiles
-                  set status = 'approved', bus_id = $2, admin_note = null, reviewed_by = $3, reviewed_at = $4
+                  set status = 'approved', bus_id = $2, admin_note = null, reviewed_by = $3, reviewed_at = $4,
+                      approved_at = case when $5 then $4 else approved_at end
                 where user_id = $1""",
-            student_id, bus_id, admin_id, clock.now())
+            student_id, bus_id, admin_id, now, not reassign)
+        # ADR-12: dues start in the (latest) approval month, so a re-approval never bills the rejected gap;
+        # reassigning never changes approved_at or dues.
+        if not reassign:
+            rules = await load_rules(request.app.state.settings_store, con)
+            if rules.enabled:
+                await ensure_dues(con, student_id, month_start(today_for(rules, now)), rules)
         await write_audit(
             con, actor_id=admin_id, action="student.reassign" if reassign else "student.approve",
             target_type="user", target_id=student_id,
