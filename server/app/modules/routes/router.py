@@ -89,6 +89,7 @@ class RouteDetailOut(ApiModel):
 class RouteAdminSummaryOut(RouteSummaryOut):
     status: Literal["draft", "active"]
     active: bool
+    monthly_fee_paise: int | None = None
     polyline_error: str | None
     created_at: UtcDateTime
     updated_at: UtcDateTime
@@ -101,6 +102,7 @@ class RouteAdminSummaryPage(ApiModel):
 
 class RouteAdminOut(RouteDetailOut):
     active: bool
+    monthly_fee_paise: int | None = None
     polyline_error: str | None
     created_at: UtcDateTime
     updated_at: UtcDateTime
@@ -128,6 +130,8 @@ class StopPatch(ApiModel):
 class RouteIn(ApiModel):
     name: str = Field(min_length=1, max_length=120)
     active: bool = True
+    monthly_fee_paise: int | None = Field(
+        default=None, ge=100, le=100_000_000, description="Monthly fee in paise (ADR-12); null = no fee")
     stops: list[NewStopIn] = Field(default_factory=list, description="Optional ordered stops (extension)")
     guide_polyline: str | None = Field(
         default=None, min_length=2, max_length=100_000,
@@ -174,6 +178,8 @@ class RoutePatch(ApiModel):
     name: str | None = Field(default=None, min_length=1, max_length=120)
     active: bool | None = Field(default=None, description="false removes the route (soft delete)")
     status: Literal["draft", "active"] | None = Field(default=None, description="active requires a polyline")
+    monthly_fee_paise: int | None = Field(
+        default=None, ge=100, le=100_000_000, description="Monthly fee in paise (ADR-12); null = no fee")
     regenerate: bool = Field(default=False, description="Extension: retry the Routes API for the current stops")
 
 
@@ -181,7 +187,8 @@ class RoutePatch(ApiModel):
 
 async def load_route_admin(con: asyncpg.Connection, route_id: UUID) -> RouteAdminOut:
     row = await con.fetchrow(
-        """select id, name, status, polyline, length_m, active, polyline_error, created_at, updated_at
+        """select id, name, status, polyline, length_m, active, monthly_fee_paise, polyline_error, created_at,
+                  updated_at
            from public.routes where id = $1""",
         route_id,
     )
@@ -287,7 +294,8 @@ async def admin_list_routes(request: Request, user: AdminUser, con: Conn, cursor
     n = page_limit(request, limit)
     after = decode_cursor(cursor)
     rows = await con.fetch(
-        """select r.id, r.name, r.length_m, r.status, r.active, r.polyline_error, r.created_at, r.updated_at,
+        """select r.id, r.name, r.length_m, r.status, r.active, r.monthly_fee_paise, r.polyline_error,
+                  r.created_at, r.updated_at,
                   (select count(*) from public.stops s where s.route_id = r.id and s.active) as stop_count
            from public.routes r
            where ($1::timestamptz is null or (r.created_at, r.id) > ($1, $2))
@@ -318,8 +326,9 @@ async def create_route(body: RouteIn, request: Request, user: AdminUser, con: Co
             raise ValidationFailed("guide_polyline: not an encoded polyline of 2 or more points") from exc
     async with con.transaction():
         route_id = await con.fetchval(
-            "insert into public.routes (name, active, guide_polyline) values ($1, $2, $3) returning id",
-            body.name, body.active, body.guide_polyline)
+            """insert into public.routes (name, active, guide_polyline, monthly_fee_paise) values ($1, $2, $3, $4)
+               returning id""",
+            body.name, body.active, body.guide_polyline, body.monthly_fee_paise)
         for seq, stop in enumerate(body.stops, start=1):
             await con.execute(
                 "insert into public.stops (route_id, name, lat, lng, sequence) values ($1, $2, $3, $4, $5)",
@@ -327,7 +336,8 @@ async def create_route(body: RouteIn, request: Request, user: AdminUser, con: Co
             )
         await write_audit(con, actor_id=user.id, action="route.create", target_type="route", target_id=route_id,
                           meta={"stops": len(body.stops), "active": body.active,
-                                "guided": body.guide_polyline is not None})
+                                "guided": body.guide_polyline is not None,
+                                "monthly_fee_paise": body.monthly_fee_paise})
     error = await _regenerate(request, con, provider, route_id, user) if body.stops else None
     return await _result(con, route_id, error, status.HTTP_201_CREATED)
 
@@ -351,7 +361,7 @@ async def update_route(route_id: UUID, body: RoutePatch, request: Request, user:
             await con.execute(f"update public.routes set {sets} where id = $1",  # noqa: S608 (whitelisted)
                               route_id, *[changes[c] for c in cols])
             meta: dict = {"fields": sorted(cols)}
-            for key in ("active", "status"):
+            for key in ("active", "status", "monthly_fee_paise"):
                 if key in changes:
                     meta[key] = changes[key]
             if changes.get("active") is False:

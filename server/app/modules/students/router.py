@@ -15,11 +15,13 @@ This router is included before the routes router so "/routes/nearest" is not rea
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 
+from app import clock
 from app.audit import write_audit
 from app.db import Conn
 from app.deps import AuthUser, CurrentUser, require_role
@@ -116,10 +118,12 @@ async def put_registration_photo(request: Request, user: Student, con: Conn) -> 
     return RegistrationOut(**dict(await load_profile(con, user.id)))
 
 
-async def driver_may_view_student(con, driver_id: UUID, student_id: UUID) -> bool:
-    """A driver sees the photo of students on their bus, and of a student whose waiting pickup needs the
-    driver's decision on one of the driver's running trips (V1.3 decision 9). `decision` is added by
-    migration 0012, so it is read through to_jsonb and is simply absent before that migration."""
+async def driver_may_view_student(con, driver_id: UUID, student_id: UUID, scan_window_s: float) -> bool:
+    """A driver sees the photo of students on their bus, of a student whose waiting pickup needs the
+    driver's decision on one of the driver's running trips (V1.3 decision 9), and of a student whose card
+    the driver scanned within `scan_window_s` (plan Amendment A: the in-charge matches the face).
+    `decision` is added by migration 0012, so it is read through to_jsonb and is simply absent before
+    that migration."""
     return bool(await con.fetchval(
         """select exists(select 1 from public.student_profiles sp
                            join public.buses b on b.id = sp.bus_id
@@ -128,15 +132,18 @@ async def driver_may_view_student(con, driver_id: UUID, student_id: UUID) -> boo
                            join public.trips t on t.route_id = pr.route_id and t.direction = pr.direction
                           where pr.student_id = $2 and pr.status = 'waiting'
                             and to_jsonb(pr) ->> 'decision' = 'needs_decision'
-                            and t.driver_id = $1 and t.ended_at is null)""",
-        driver_id, student_id))
+                            and t.driver_id = $1 and t.ended_at is null)
+               or exists(select 1 from public.card_scans cs
+                          where cs.scanned_by = $1 and cs.student_id = $2 and cs.scanned_at > $3)""",
+        driver_id, student_id, clock.now() - timedelta(seconds=scan_window_s)))
 
 
 @router.get("/students/{student_id}/photo", response_class=Response,
             responses={200: {"content": {"image/jpeg": {}, "image/png": {}}}})
-async def get_student_photo(student_id: UUID, user: AuthUser, con: Conn) -> Response:
+async def get_student_photo(student_id: UUID, request: Request, user: AuthUser, con: Conn) -> Response:
+    window_s = float(request.app.state.settings_store.get_cached("card_scan_photo_window_s"))
     allowed = (user.role == "admin" or user.id == student_id
-               or (user.role == "driver" and await driver_may_view_student(con, user.id, student_id)))
+               or (user.role == "driver" and await driver_may_view_student(con, user.id, student_id, window_s)))
     if not allowed:
         raise ForbiddenRole("You may not view this photo")
     row = await con.fetchrow(

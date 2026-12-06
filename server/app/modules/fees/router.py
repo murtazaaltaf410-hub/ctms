@@ -22,6 +22,7 @@ from uuid import UUID
 import asyncpg
 from fastapi import APIRouter, Depends, Request
 
+import app.jobs.fees  # noqa: F401  (registers fee_dues, fee_reminders, fee_reconcile)
 from app import clock
 from app.audit import write_audit
 from app.db import Conn
@@ -78,15 +79,21 @@ Rules = Annotated[FeeRules, Depends(fee_rules)]
 
 async def _payable(con: asyncpg.Connection, student_id: UUID, rules: FeeRules, current: date,
                    dues: list[asyncpg.Record]) -> list[PayablePeriod]:
-    """Unpaid months up to the current one, then up to `fee_max_months_ahead` future months not yet
-    settled (at the current route fee). The oldest unpaid month is required."""
-    unpaid = [d for d in dues if d["status"] == "due" and d["period"] <= current]
+    """Oldest first: the unpaid months up to the current one, then up to `fee_max_months_ahead` future
+    months not yet settled (at the current route fee). Never a month before `fee_start_period`, and
+    nothing while it is unset. An order must be a prefix of this list (`_check_periods`)."""
+    start = rules.start_period
+    if start is None:
+        return []
+    unpaid = [d for d in dues if d["status"] == "due" and start <= d["period"] <= current]
     out = [PayablePeriod(period=d["period"], amount_paise=d["amount_paise"], required=False) for d in unpaid]
     fee = await route_fee(con, student_id)
     by_period = {d["period"]: d for d in dues}
     for n in range(1, rules.max_months_ahead + 1):
         period = add_months(current, n)
         row = by_period.get(period)
+        if period < start:
+            continue
         if row is not None and row["status"] == "due":
             out.append(PayablePeriod(period=period, amount_paise=row["amount_paise"], required=False))
         elif row is None and fee is not None:
@@ -122,6 +129,8 @@ async def my_fees(rules: Rules, user: ApprovedStudent, con: Conn) -> MyFees:
 
 
 def _check_periods(periods: list[date], payable: list[PayablePeriod]) -> None:
+    """The chosen months must be the N oldest payable ones: no gaps, and months ahead only once every
+    unpaid month is included."""
     if any(p.day != 1 for p in periods):
         raise ValidationFailed("periods: each period must be the 1st of a month")
     if len(set(periods)) != len(periods):
@@ -129,9 +138,11 @@ def _check_periods(periods: list[date], payable: list[PayablePeriod]) -> None:
     allowed = {p.period for p in payable}
     if not payable or any(p not in allowed for p in periods):
         raise ValidationFailed("periods: only unpaid months and up to the allowed months ahead can be paid")
-    required = [p.period for p in payable if p.required]
-    if required and required[0] not in periods:
-        raise ValidationFailed(f"periods: the oldest unpaid month ({period_label(required[0])}) must be paid first")
+    if payable[0].required and payable[0].period not in periods:
+        raise ValidationFailed(
+            f"periods: the oldest unpaid month ({period_label(payable[0].period)}) must be paid first")
+    if sorted(periods) != [p.period for p in payable[:len(periods)]]:
+        raise ValidationFailed("periods: months must be paid in order, oldest first, without gaps")
 
 
 async def _reusable_order(con: asyncpg.Connection, student_id: UUID, due_ids: list[UUID],
@@ -165,14 +176,18 @@ async def _order_out(request: Request, con: asyncpg.Connection, student_id: UUID
                            rate_limit("fee_order", per="user", limit_key="rate_fee_order_per_user")])
 async def create_order(body: OrderIn, request: Request, rules: Rules, user: ApprovedStudent,
                        con: Conn) -> OrderOut:
+    """One transaction under a per-student advisory lock, the Razorpay call included: a concurrent request
+    for the same months waits, then reuses this order instead of creating a second Razorpay order."""
     config = request.app.state.config
     if not config.razorpay_key_id or not config.razorpay_key_secret:
         raise PaymentProviderError("Online payment is not configured; pay at the transport office")
     current = month_start(today_for(rules))
-    fees = await build_my_fees(con, user.id, rules)
-    _check_periods(body.periods, fees.payable_periods)
     periods = sorted(body.periods)
+    failure: PaymentApiError | None = None
     async with con.transaction():
+        await con.execute("select pg_advisory_xact_lock(hashtextextended($1, 0))", f"fee_order:{user.id}")
+        fees = await build_my_fees(con, user.id, rules)
+        _check_periods(body.periods, fees.payable_periods)
         await con.executemany(  # future months paid ahead get their due rows now (route fee snapshot)
             """insert into public.fee_dues (student_id, period, route_id, amount_paise)
                select sp.user_id, $2::date, sp.route_id, r.monthly_fee_paise
@@ -197,25 +212,40 @@ async def create_order(body: OrderIn, request: Request, rules: Rules, user: Appr
                values ($1, $2, $3, 'created', $4) returning id""", user.id, amount, rules.currency, clock.now())
         await con.executemany("insert into public.payment_order_dues (order_id, due_id) values ($1, $2)",
                               [(order_id, d) for d in due_ids])
-    provider = get_payment_provider(request)
-    notes = {"student_id": str(user.id), "order_id": str(order_id),
-             "periods": ",".join(p.strftime("%Y-%m") for p in periods)}
-    try:
-        placed = await provider.create_order(amount, rules.currency, order_id.hex, notes)
-    except PaymentApiError as exc:
-        log.warning("razorpay create_order failed: %s", exc.kind)
-        await con.execute("update public.payment_orders set status = 'failed' where id = $1", order_id)
-        raise PaymentProviderError() from exc
-    order = await con.fetchrow(
-        """update public.payment_orders set provider_order_id = $2 where id = $1
-           returning id, provider_order_id, amount_paise, currency""", order_id, placed.id)
+        notes = {"student_id": str(user.id), "order_id": str(order_id),
+                 "periods": ",".join(p.strftime("%Y-%m") for p in periods)}
+        try:
+            placed = await get_payment_provider(request).create_order(amount, rules.currency, order_id.hex, notes)
+        except PaymentApiError as exc:
+            log.warning("razorpay create_order failed: %s", exc.kind)
+            await con.execute("update public.payment_orders set status = 'failed' where id = $1", order_id)
+            failure = exc
+        else:
+            order = await con.fetchrow(
+                """update public.payment_orders set provider_order_id = $2 where id = $1
+                   returning id, provider_order_id, amount_paise, currency""", order_id, placed.id)
+    if failure is not None:
+        raise PaymentProviderError() from failure
     return await _order_out(request, con, user.id, order, periods, config.razorpay_key_id)
+
+
+async def _captured(request: Request, provider_order_id: str, payment_id: str) -> bool:
+    """Razorpay says this payment of the order is captured. False while it is not (yet), or when Razorpay
+    cannot be asked: the client polls, and the webhook or the reconcile job settles it later."""
+    try:
+        payments = await get_payment_provider(request).order_payments(provider_order_id)
+    except PaymentApiError as exc:
+        log.warning("razorpay order_payments failed: %s", exc.kind)
+        return False
+    return any(p.id == payment_id and p.status == "captured" for p in payments)
 
 
 @router.post("/me/fees/orders/{order_id}/verify", response_model=MyFees)
 async def verify_order(order_id: UUID, body: VerifyIn, request: Request, rules: Rules, user: ApprovedStudent,
                        con: Conn) -> MyFees:
-    """Idempotent: an order that is already paid (by an earlier call or the webhook) returns 200."""
+    """Idempotent: an order that is already paid (by an earlier call or the webhook) returns 200. A valid
+    signature alone settles nothing: the payment must be captured at Razorpay. Until it is, the body shows
+    the months still due and the client polls GET /me/fees."""
     order = await con.fetchrow(
         "select id, provider_order_id, status from public.payment_orders where id = $1 and student_id = $2",
         order_id, user.id)
@@ -226,7 +256,8 @@ async def verify_order(order_id: UUID, body: VerifyIn, request: Request, rules: 
         if not order["provider_order_id"] or not verify_checkout_signature(
                 order["provider_order_id"], body.provider_payment_id, body.signature, key_secret):
             raise ValidationFailed("signature: payment could not be verified")
-        await settle_order(con, order_id, body.provider_payment_id, source="checkout", actor_id=user.id)
+        if await _captured(request, order["provider_order_id"], body.provider_payment_id):
+            await settle_order(con, order_id, body.provider_payment_id, source="checkout", actor_id=user.id)
     return await build_my_fees(con, user.id, rules)
 
 

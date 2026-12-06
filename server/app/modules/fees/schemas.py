@@ -79,3 +79,92 @@ class FeeReceipt(ApiModel):
     provider_payment_id: str | None
     cash_receipt_no: str | None
     settled_at: UtcDateTime
+
+
+# --- Admin (plan Phase 3) ---------------------------------------------------------------------------
+
+class AdminDueOut(ApiModel):
+    id: UUID
+    student_id: UUID
+    student_name: str
+    enrollment_no: str | None
+    route_id: UUID | None
+    route_name: str | None
+    bus_label: str | None
+    period: date
+    amount_paise: int
+    status: DueStatus
+    paid_via: PaidVia | None
+    overdue: bool
+    cash_receipt_no: str | None
+    note: str | None
+    recorded_by: UUID | None
+    order_id: UUID | None
+    settled_at: UtcDateTime | None
+    created_at: UtcDateTime
+
+
+class AdminDuePage(ApiModel):
+    items: list[AdminDueOut]
+    next_cursor: str | None
+
+
+class RouteFeeTotals(ApiModel):
+    route_id: UUID | None  # null in `totals`, and for dues whose route was deleted
+    route_name: str | None
+    expected_paise: int
+    collected_online_paise: int
+    collected_cash_paise: int
+    waived_paise: int
+    outstanding_paise: int
+    overdue_count: int
+
+
+class FeeSummary(ApiModel):
+    period: date
+    currency: str
+    routes: list[RouteFeeTotals]
+    totals: RouteFeeTotals
+    needs_refund_count: int  # paid orders flagged for a refund in the Razorpay dashboard (all periods)
+
+
+class StudentFees(ApiModel):
+    student_id: UUID
+    fee_status: FeeStatus
+    currency: str
+    monthly_fee_paise: int | None
+    unpaid_since: date | None
+    overdue_since: date | None
+    months_unpaid: int
+    outstanding_paise: int
+    dues: list[AdminDueOut]
+
+
+class CashIn(ApiModel):
+    receipt_no: str = Field(min_length=1, max_length=60)
+    note: str | None = Field(default=None, max_length=500)
+
+
+class NoteIn(ApiModel):
+    note: str = Field(min_length=1, max_length=500)
+
+
+class AdminPaymentOut(ApiModel):
+    id: UUID
+    student_id: UUID
+    student_name: str
+    enrollment_no: str | None
+    amount_paise: int
+    currency: str
+    status: Literal["created", "paid", "failed", "expired"]
+    provider_order_id: str | None
+    provider_payment_id: str | None
+    needs_refund: bool
+    periods: list[date]
+    created_at: UtcDateTime
+    paid_at: UtcDateTime | None
+
+
+class AdminPaymentPage(ApiModel):
+    items: list[AdminPaymentOut]
+    next_cursor: str | None

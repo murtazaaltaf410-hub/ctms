@@ -1,6 +1,8 @@
 """Retention (TRD p.5, runbook): bus locations and rejected fixes older than
 `location_retention_days` (90), student locations older than
-`student_location_ttl_s` (5 min), expired sessions. Runs every `retention_interval_s`."""
+`student_location_ttl_s` (5 min), expired sessions, card scans older than `card_scan_retention_days`
+(180). Fee and payment tables are financial records and are kept indefinitely. Runs every
+`retention_interval_s`."""
 
 from __future__ import annotations
 
@@ -21,6 +23,8 @@ PURGES = (
     ("sessions", "delete from public.sessions where expires_at < $1", "now"),
     # ADR-9: finished pickup requests (picked up / cancelled / expired) are not kept.
     ("pickup_requests", "delete from public.pickup_requests where status <> 'waiting' and updated_at < $1", "pickup"),
+    # Plan Amendment A: the bus in-charge boarding log.
+    ("card_scans", "delete from public.card_scans where scanned_at < $1", "card_scans"),
 )
 
 
@@ -31,6 +35,7 @@ async def retention_tick(app: Any) -> dict[str, int]:
         "history": now - timedelta(days=int(store.get_cached("location_retention_days"))),
         "student": now - timedelta(seconds=int(store.get_cached("student_location_ttl_s"))),
         "pickup": now - timedelta(seconds=int(store.get_cached("pickup_retention_s"))),
+        "card_scans": now - timedelta(days=int(store.get_cached("card_scan_retention_days"))),
         "now": now,
     }
     counts: dict[str, int] = {}

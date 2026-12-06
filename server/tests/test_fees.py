@@ -5,108 +5,50 @@ computed here with the test secrets from `config_overrides`. The clock is frozen
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import json
 import logging
 from dataclasses import replace
 from datetime import UTC, date, datetime
-from uuid import UUID, uuid4
+from uuid import UUID
 
+import asyncpg
 import httpx
 import pytest
 
-from app import clock
 from app.integrations.razorpay_api import (
-    FakePaymentProvider,
     PaymentApiError,
     RazorpayClient,
     verify_checkout_signature,
     verify_webhook_signature,
 )
-from app.modules.fees.service import FeeRules, card_fee_status, ensure_dues
+from app.modules.fees.service import card_fee_status, ensure_dues
 from tests.admin_helpers import admin, err, insert_route  # noqa: F401
-from tests.conftest import bearer
-
-API = "/api/v1"
-KEY_ID = "rzp_test_key"
-KEY_SECRET = "test-key-secret-0123456789"
-WEBHOOK_SECRET = "test-webhook-secret-9876543210"
-FEE = 50000  # Rs 500.00
-# 11:30 IST on 5 Dec 2026
-NOW = datetime(2026, 12, 5, 6, 0, tzinfo=UTC)
-DEC, NOV, JAN, FEB = date(2026, 12, 1), date(2026, 11, 1), date(2027, 1, 1), date(2027, 2, 1)
-RULES = FeeRules(enabled=True, due_day=1, grace_days=10, max_months_ahead=1, currency="INR",
-                 timezone="Asia/Kolkata", start_period=date(2026, 10, 1))
-
-
-@pytest.fixture
-def config_overrides() -> dict:
-    return {"payments_enabled": True, "razorpay_key_id": KEY_ID, "razorpay_key_secret": KEY_SECRET,
-            "razorpay_webhook_secret": WEBHOOK_SECRET, "rate_fee_order_per_user": 100,
-            "fee_start_period": "2026-10-01"}
-
-
-@pytest.fixture
-def provider(app) -> FakePaymentProvider:
-    fake = FakePaymentProvider(key_id=KEY_ID)
-    app.state.payment_provider = fake
-    return fake
-
-
-@pytest.fixture
-def frozen(monkeypatch) -> clock.FakeClock:
-    fake = clock.FakeClock(NOW)
-    monkeypatch.setattr(clock, "_source", fake)
-    return fake
-
-
-@pytest.fixture
-async def route(con):
-    route_id = await insert_route(con)
-    await con.execute("update public.routes set monthly_fee_paise = $2 where id = $1", route_id, FEE)
-    return route_id
-
-
-@pytest.fixture
-def student(con, google_login, route, frozen):
-    """`await student(n, approved_at=...)` -> (user_id, headers) of an approved student on the fee route."""
-
-    async def make(n: int = 1, *, approved_at: datetime = datetime(2026, 12, 2, 5, 0, tzinfo=UTC),
-                   profile: str = "approved") -> tuple[UUID, dict]:
-        tokens = await google_login(f"fee-sub-{n}", f"fee{n}@uok.edu.in", f"Fee Student {n}", profile=profile)
-        uid = UUID(tokens["user"]["id"])
-        await con.execute("update public.student_profiles set route_id = $2, approved_at = $3 where user_id = $1",
-                          uid, route, approved_at if profile == "approved" else None)
-        return uid, bearer(tokens["access_token"])
-
-    return make
-
-
-def checkout_sig(provider_order_id: str, payment_id: str, secret: str = KEY_SECRET) -> str:
-    return hmac.new(secret.encode(), f"{provider_order_id}|{payment_id}".encode(), hashlib.sha256).hexdigest()
-
-
-async def post_webhook(client, event: dict, *, event_id: str | None = None, secret: str = WEBHOOK_SECRET,
-                       raw: bytes | None = None) -> httpx.Response:
-    raw = raw if raw is not None else json.dumps(event).encode()
-    sig = hmac.new(secret.encode(), raw, hashlib.sha256).hexdigest()
-    return await client.post(f"{API}/payments/razorpay/webhook", content=raw, headers={
-        "Content-Type": "application/json", "X-Razorpay-Signature": sig,
-        "X-Razorpay-Event-Id": event_id or f"evt_{uuid4().hex[:14]}"})
-
-
-def paid_event(provider_order_id: str, payment_id: str, event: str = "order.paid", status: str = "captured") -> dict:
-    payment = {"id": payment_id, "entity": "payment", "order_id": provider_order_id, "amount": FEE,
-               "status": status, "method": "upi", "email": "payer@example.com", "contact": "+919999999999"}
-    return {"entity": "event", "event": event, "payload": {
-        "payment": {"entity": payment}, "order": {"entity": {"id": provider_order_id, "status": "paid"}}}}
-
-
-async def order(client, headers, periods) -> httpx.Response:
-    return await client.post(f"{API}/me/fees/orders", json={"periods": [p.isoformat() for p in periods]},
-                             headers=headers)
-
+from tests.conftest import TEST_DATABASE_URL
+from tests.fees_support import (  # noqa: F401  (fixtures)
+    API,
+    DEC,
+    FEB,
+    FEE,
+    JAN,
+    KEY_ID,
+    KEY_SECRET,
+    NOV,
+    NOW,
+    RULES,
+    WEBHOOK_SECRET,
+    checkout_sig,
+    config_overrides,
+    frozen,
+    order,
+    paid_event,
+    post_webhook,
+    provider,
+    route,
+    student,
+)
 
 # --- Pure functions and the HTTP client -----------------------------------------------------------
 
@@ -201,19 +143,21 @@ async def test_my_fees_lists_dues_from_approval_month(client, student, provider)
 
 async def test_order_validation(client, student, provider):
     _, headers = await student(approved_at=datetime(2026, 11, 20, 5, 0, tzinfo=UTC))
-    for periods in ([DEC], [JAN], [NOV, FEB], [NOV, NOV], [date(2026, 11, 2)], [date(2026, 10, 1), NOV]):
+    for periods in ([DEC], [JAN], [NOV, FEB], [NOV, NOV], [date(2026, 11, 2)], [date(2026, 10, 1), NOV],
+                    [NOV, JAN], [DEC, JAN]):  # gaps: ahead (Jan) only once every unpaid month is in
         resp = await order(client, headers, periods)
         assert resp.status_code == 400 and err(resp) == "VALIDATION_ERROR", periods
     assert (await client.post(f"{API}/me/fees/orders", json={"periods": []}, headers=headers)).status_code == 400
     assert provider.orders == []
+    assert (await order(client, headers, [NOV])).status_code == 200  # a prefix of the unpaid months is fine
     resp = await order(client, headers, [NOV, DEC, JAN])
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["amount_paise"] == 3 * FEE and body["key_id"] == KEY_ID and body["provider"] == "razorpay"
-    assert body["provider_order_id"] == "order_fake000001" and body["currency"] == "INR"
+    assert body["provider_order_id"] == "order_fake000002" and body["currency"] == "INR"
     assert body["description"] == "Transport fee: Nov 2026, Dec 2026, Jan 2027"
     assert body["prefill"]["email"] == "fee1@uok.edu.in"
-    amount, currency, receipt, notes = provider.orders[0]
+    amount, currency, receipt, notes = provider.orders[1]
     assert amount == 3 * FEE and currency == "INR" and len(receipt) <= 40
     assert notes["order_id"] == body["order_id"] and notes["periods"] == "2026-11,2026-12,2027-01"
     assert KEY_SECRET not in resp.text and WEBHOOK_SECRET not in resp.text
@@ -275,6 +219,7 @@ async def test_verify_good_bad_foreign_and_idempotent(client, con, student, prov
                               headers=headers)).status_code == 400
 
     good = {"provider_payment_id": "pay_1", "signature": checkout_sig(placed["provider_order_id"], "pay_1")}
+    provider.pay(placed["provider_order_id"], "pay_1", FEE)
     foreign = await client.post(url, json=good, headers=other_headers)
     assert foreign.status_code == 404 and err(foreign) == "NOT_FOUND"
 
@@ -440,7 +385,7 @@ async def test_fee_start_period_floor_and_unset(con, student):
 async def test_fee_start_period_unset_via_api(client, student, provider):
     _, headers = await student(approved_at=datetime(2026, 11, 20, 5, 0, tzinfo=UTC))
     body = (await client.get(f"{API}/me/fees", headers=headers)).json()
-    assert body["dues"] == [] and body["fee_status"] == "paid"
+    assert body["dues"] == [] and body["fee_status"] == "no_fee" and body["payable_periods"] == []
 
 
 @pytest.mark.parametrize("config_overrides", [{}])  # null falls back to FEE_START_PERIOD (unset)
@@ -456,3 +401,72 @@ async def test_admin_sets_fee_start_period(client, con, admin, app):
     resp = await client.put(url, json={"fee_start_period": None}, headers=headers)
     assert resp.status_code == 200 and resp.json()["fee_start_period"] is None
     assert await con.fetchval("select count(*) from public.settings where key = 'fee_start_period'") == 0
+
+
+# --- Review fixes: start period, serialised orders, captured-only verify -------------------------------
+
+@pytest.mark.parametrize("config_overrides", [{"payments_enabled": True, "razorpay_key_id": KEY_ID,
+                                                "razorpay_key_secret": KEY_SECRET,
+                                                "fee_start_period": "2027-01-01"}])
+async def test_nothing_offered_before_fee_start_period(client, con, student, provider):
+    uid, headers = await student(approved_at=datetime(2026, 11, 20, 5, 0, tzinfo=UTC))
+    body = (await client.get(f"{API}/me/fees", headers=headers)).json()
+    # Nov and Dec are before the start period: only Jan (a month ahead) may be paid.
+    assert body["dues"] == [] and body["payable_periods"] == [
+        {"period": "2027-01-01", "amount_paise": FEE, "required": False}]
+    assert body["fee_status"] == "paid"
+    assert (await order(client, headers, [DEC])).status_code == 400
+    assert (await order(client, headers, [JAN])).status_code == 200
+    assert await con.fetchval("select array_agg(period) from public.fee_dues where student_id = $1", uid) == [JAN]
+
+
+async def test_card_status_no_fee_without_start_period(con, student):
+    uid, _ = await student(approved_at=datetime(2026, 11, 20, 5, 0, tzinfo=UTC))
+    await ensure_dues(con, uid, DEC, RULES)
+    assert await card_fee_status(con, uid, date(2026, 12, 20), RULES) == "overdue"
+    assert await card_fee_status(con, uid, date(2026, 12, 20), replace(RULES, start_period=None)) == "no_fee"
+
+
+async def test_concurrent_order_waits_for_the_first(client, con, student, provider):
+    """create_order holds a per-student advisory lock across the Razorpay call. Here another session
+    holds that lock: the request waits (no Razorpay order) until it is released. The test harness
+    shares one connection, so two real requests cannot race; this checks the lock is taken."""
+    uid, headers = await student()
+    other = await asyncpg.connect(TEST_DATABASE_URL)
+    try:
+        await other.execute("select pg_advisory_lock(hashtextextended($1, 0))", f"fee_order:{uid}")
+        task = asyncio.create_task(order(client, headers, [DEC]))
+        await asyncio.sleep(0.5)
+        assert not task.done() and provider.orders == []
+        await other.execute("select pg_advisory_unlock(hashtextextended($1, 0))", f"fee_order:{uid}")
+        resp = await asyncio.wait_for(task, 10)
+        assert resp.status_code == 200 and len(provider.orders) == 1
+    finally:
+        await other.close()
+
+
+async def test_verify_settles_only_a_captured_payment(client, con, student, provider):
+    _, headers = await student()
+    placed = (await order(client, headers, [DEC])).json()
+    url = f"{API}/me/fees/orders/{placed['order_id']}/verify"
+    good = {"provider_payment_id": "pay_2", "signature": checkout_sig(placed["provider_order_id"], "pay_2")}
+
+    async def check_pending() -> None:
+        resp = await client.post(url, json=good, headers=headers)
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["fee_status"] == "due" and resp.json()["dues"][0]["status"] == "due"
+        assert await con.fetchval("select status from public.payment_orders") == "created"
+
+    await check_pending()                                         # Razorpay has no payment yet
+    provider.pay(placed["provider_order_id"], "pay_2", FEE, status="authorized")
+    await check_pending()                                         # authorized is not captured
+    provider.pay(placed["provider_order_id"], "pay_other", FEE)
+    await check_pending()                                         # captured, but another payment id
+    provider.payments.clear()
+    provider.pay(placed["provider_order_id"], "pay_2", FEE)
+    provider.fail = PaymentApiError("timeout", "Razorpay timed out")
+    await check_pending()                                         # Razorpay unreachable: still pending
+    provider.fail = None
+    resp = await client.post(url, json=good, headers=headers)
+    assert resp.status_code == 200 and resp.json()["fee_status"] == "paid"
+    assert await con.fetchval("select status from public.payment_orders") == "paid"

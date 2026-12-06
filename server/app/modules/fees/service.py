@@ -72,13 +72,18 @@ def period_label(period: date) -> str:
     return period.strftime("%b %Y")
 
 
+def due_on(period: date, rules: FeeRules, approved: date | None) -> date:
+    """The day a due falls due: `fee_due_day` of its month, or the approval day in the approval month
+    when that is later."""
+    day = period + timedelta(days=rules.due_day - 1)
+    if approved is not None and month_start(approved) == period and approved > day:
+        day = approved
+    return day
+
+
 def grace_end(period: date, rules: FeeRules, approved: date | None) -> date:
-    """Last day a due may stay unpaid before it is overdue. The approval month's grace runs from the
-    approval day when that is later than the due day."""
-    due_on = period + timedelta(days=rules.due_day - 1)
-    if approved is not None and month_start(approved) == period and approved > due_on:
-        due_on = approved
-    return due_on + timedelta(days=rules.grace_days)
+    """Last day a due may stay unpaid before it is overdue."""
+    return due_on(period, rules, approved) + timedelta(days=rules.grace_days)
 
 
 async def approved_on(con: asyncpg.Connection, student_id: UUID, rules: FeeRules) -> date | None:
@@ -87,13 +92,15 @@ async def approved_on(con: asyncpg.Connection, student_id: UUID, rules: FeeRules
     return None if at is None else local_today(at, rules.timezone)
 
 
-async def ensure_dues(con: asyncpg.Connection, student_id: UUID, upto_period: date, rules: FeeRules) -> None:
-    """Create the missing monthly dues of an approved student from the approval month (never before
-    `fee_start_period`) up to `upto_period` at the current route fee. Nothing while fee_start_period is
-    unset or for a route without a fee; existing rows are never changed."""
+async def ensure_dues(con: asyncpg.Connection, student_id: UUID | None, upto_period: date,
+                      rules: FeeRules) -> int:
+    """Create the missing monthly dues of an approved student (None = every approved student) from the
+    approval month (never before `fee_start_period`) up to `upto_period` at the current route fee.
+    Nothing while fee_start_period is unset or for a route without a fee; existing rows are never
+    changed. Returns how many rows were created."""
     if rules.start_period is None:
-        return
-    await con.execute(
+        return 0
+    status = await con.execute(
         """insert into public.fee_dues (student_id, period, route_id, amount_paise)
            select sp.user_id, gs.period::date, sp.route_id, r.monthly_fee_paise
              from public.student_profiles sp
@@ -102,9 +109,11 @@ async def ensure_dues(con: asyncpg.Connection, student_id: UUID, upto_period: da
                  greatest(date_trunc('month', coalesce(sp.approved_at, sp.reviewed_at, sp.created_at)
                                      at time zone $3), $4::date::timestamp),
                  $2::date::timestamp, interval '1 month') as gs(period)
-            where sp.user_id = $1 and sp.status = 'approved' and r.monthly_fee_paise is not null
+            where ($1::uuid is null or sp.user_id = $1) and sp.status = 'approved'
+              and r.monthly_fee_paise is not null
            on conflict (student_id, period) do nothing""",
         student_id, upto_period, rules.timezone, rules.start_period)
+    return int(status.rsplit(" ", 1)[-1])
 
 
 async def route_fee(con: asyncpg.Connection, student_id: UUID) -> int | None:
@@ -113,21 +122,43 @@ async def route_fee(con: asyncpg.Connection, student_id: UUID) -> int | None:
              join public.routes r on r.id = sp.route_id where sp.user_id = $1""", student_id)
 
 
+@dataclass(frozen=True, slots=True)
+class FeeSnapshot:
+    """What the bus card and a card scan show about a student's fees."""
+
+    status: CardFeeStatus
+    unpaid_since: date | None = None     # the oldest unpaid period
+    overdue_since: date | None = None    # first overdue day of the oldest overdue due (its grace end + 1)
+    months_unpaid: int = 0
+    outstanding_paise: int = 0
+
+
+async def fee_snapshot(con: asyncpg.Connection, student_id: UUID, today: date, rules: FeeRules) -> FeeSnapshot:
+    """Card fee status: no_fee (payments off, fee_start_period unset, or no fee and nothing owed) | paid |
+    due (every unpaid due inside its grace) | overdue. Only dues from fee_start_period up to this month
+    count; months paid ahead are not owed yet."""
+    if not rules.enabled or rules.start_period is None:
+        return FeeSnapshot("no_fee")
+    unpaid = await con.fetch(
+        """select period, amount_paise from public.fee_dues
+            where student_id = $1 and status = 'due' and period between $3 and $2 order by period""",
+        student_id, month_start(today), rules.start_period)
+    if not unpaid:
+        return FeeSnapshot("paid" if await route_fee(con, student_id) is not None else "no_fee")
+    approved = await approved_on(con, student_id, rules)
+    overdue = [row["period"] for row in unpaid if today > grace_end(row["period"], rules, approved)]
+    return FeeSnapshot(
+        status="overdue" if overdue else "due",
+        unpaid_since=unpaid[0]["period"],
+        overdue_since=grace_end(overdue[0], rules, approved) + timedelta(days=1) if overdue else None,
+        months_unpaid=len(unpaid),
+        outstanding_paise=sum(row["amount_paise"] for row in unpaid),
+    )
+
+
 async def card_fee_status(con: asyncpg.Connection, student_id: UUID, today: date,
                           rules: FeeRules) -> CardFeeStatus:
-    """no_fee (payments off, or no fee and nothing owed) | paid | due (inside grace) | overdue."""
-    if not rules.enabled:
-        return "no_fee"
-    unpaid = await con.fetch(
-        """select period from public.fee_dues
-            where student_id = $1 and status = 'due' and period <= $2 order by period""",
-        student_id, month_start(today))
-    if not unpaid:
-        return "paid" if await route_fee(con, student_id) is not None else "no_fee"
-    approved = await approved_on(con, student_id, rules)
-    if any(today > grace_end(row["period"], rules, approved) for row in unpaid):
-        return "overdue"
-    return "due"
+    return (await fee_snapshot(con, student_id, today, rules)).status
 
 
 async def settle_order(con: asyncpg.Connection, order_id: UUID, provider_payment_id: str, *, source: str,
@@ -161,3 +192,14 @@ async def settle_order(con: asyncpg.Connection, order_id: UUID, provider_payment
                                 "amount_paise": order["amount_paise"], "dues": len(linked),
                                 "settled": len(settled), "needs_refund": needs_refund})
     return True
+
+
+async def current_fee_snapshot(con: asyncpg.Connection, student_id: UUID, store: SettingsStore) -> FeeSnapshot:
+    """The student's fee snapshot today, after creating any missing dues (the hourly job may not have
+    reached this student yet). no_fee while payments are disabled."""
+    rules = await load_rules(store, con)
+    if not rules.enabled:
+        return FeeSnapshot("no_fee")
+    today = today_for(rules)
+    await ensure_dues(con, student_id, month_start(today), rules)
+    return await fee_snapshot(con, student_id, today, rules)

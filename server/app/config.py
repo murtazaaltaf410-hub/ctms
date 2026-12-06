@@ -181,6 +181,12 @@ class Settings(BaseSettings):
     fee_currency: str = "INR"
     payment_order_ttl_s: int = 1800          # an unpaid order is reused for the same months, then expired
     fee_reconcile_interval_s: int = 300
+    fee_reconcile_min_age_s: int = 120       # reconcile asks Razorpay about orders older than this ...
+    fee_reconcile_max_age_s: int = 86400     # ... and younger than this (older unpaid ones just expire)
+    fee_dues_interval_s: float = 3600        # job creating this month's dues for every approved student
+    fee_reminder_interval_s: float = 3600    # fee reminder job
+    fee_reminder_hour_from: int = 9          # reminders are pushed only from this local hour (campus timezone)
+    fee_reminder_hour_to: int = 20           # ... up to, not including, this one
     rate_fee_order_per_user: int = 5         # POST /me/fees/orders
     rate_fee_order_per_user_window_s: int = 60
     rate_payment_webhook_per_ip: int = 120   # POST /payments/razorpay/webhook

@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from typing import Protocol
 
 import httpx
-from fastapi import Request
+from fastapi import FastAPI, Request
 
 from app.config import Settings
 
@@ -132,12 +132,14 @@ class RazorpayClient:
 
 @dataclass
 class FakePaymentProvider:
-    """Test double: records calls, raises `fail` while it is set, and returns `payments[order_id]`."""
+    """Test double: records calls, raises `fail` while it is set, and returns `payments[order_id]`
+    (script them with `pay`)."""
 
     key_id: str | None = "rzp_test_fake"
     fail: PaymentApiError | None = None
     orders: list[tuple[int, str, str, dict[str, str]]] = field(default_factory=list)
     payments: dict[str, list[ProviderPayment]] = field(default_factory=dict)
+    lookups: list[str] = field(default_factory=list)  # order ids passed to order_payments
 
     async def create_order(self, amount_paise: int, currency: str, receipt: str,
                            notes: dict[str, str]) -> ProviderOrder:
@@ -149,7 +151,12 @@ class FakePaymentProvider:
     async def order_payments(self, order_id: str) -> list[ProviderPayment]:
         if self.fail is not None:
             raise self.fail
+        self.lookups.append(order_id)
         return list(self.payments.get(order_id, []))
+
+    def pay(self, order_id: str, payment_id: str, amount: int = 0, status: str = "captured") -> None:
+        """Script a payment on a Razorpay order (status `authorized` = not captured yet)."""
+        self.payments.setdefault(order_id, []).append(ProviderPayment(payment_id, status, amount))
 
 
 def build_payment_provider(config: Settings) -> RazorpayClient:
@@ -157,9 +164,13 @@ def build_payment_provider(config: Settings) -> RazorpayClient:
                           api_base=config.razorpay_api_base, timeout_s=config.razorpay_timeout_s)
 
 
-def get_payment_provider(request: Request) -> PaymentProvider:
-    provider = getattr(request.app.state, "payment_provider", None)
+def payment_provider_for(app: FastAPI) -> PaymentProvider:
+    provider = getattr(app.state, "payment_provider", None)
     if provider is None:
-        provider = build_payment_provider(request.app.state.config)
-        request.app.state.payment_provider = provider
+        provider = build_payment_provider(app.state.config)
+        app.state.payment_provider = provider
     return provider
+
+
+def get_payment_provider(request: Request) -> PaymentProvider:
+    return payment_provider_for(request.app)

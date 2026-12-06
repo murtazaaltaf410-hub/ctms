@@ -54,9 +54,11 @@ api_router.include_router(appconfig_router)
 
 # --- V1.3: identity (bus card, my bus + driver card, driver profile) ---------------------
 from app.modules.buscard.router import router as buscard_router  # noqa: E402
+from app.modules.buscard.scan import router as card_scan_router  # noqa: E402
 from app.modules.identity.people import router as people_router  # noqa: E402
 
 api_router.include_router(buscard_router)
+api_router.include_router(card_scan_router)  # plan Amendment A: staff card scanning + admin scan log
 api_router.include_router(people_router)
 
 # --- ADR-12: student fees (Razorpay) and the payment webhook (no auth, HMAC-verified) ----

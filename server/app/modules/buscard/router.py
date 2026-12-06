@@ -1,7 +1,10 @@
 """Digital bus card (v13-spec decision 6).
 
-GET /me/bus-card           approved student: the card, with the signed QR payload
+GET /me/bus-card           approved student: the card, with the signed QR payload and the fee status
 GET /bus-card/verify?token public, rate-limited: {valid, name, bus_label, valid_until} and nothing else
+
+Staff scanning (drivers, admins) with fee details is POST /staff/bus-card/scan (app.modules.buscard.scan).
+The fee status is not in the signed payload: it is read live, so a printed card stays current.
 """
 
 from __future__ import annotations
@@ -16,6 +19,8 @@ from app import clock
 from app.db import Conn
 from app.errors import NotFound
 from app.modules.buscard import service
+from app.modules.fees.schemas import FeeStatus
+from app.modules.fees.service import current_fee_snapshot
 from app.modules.students.service import ApprovedStudent
 from app.ratelimit import rate_limit
 from app.schemas import ApiModel, UtcDateTime, iso_utc
@@ -45,6 +50,8 @@ class BusCardOut(ApiModel):
     valid_until: date
     signature: str
     qr_payload: str
+    fee_status: FeeStatus = "no_fee"     # ADR-12; no_fee while payments are disabled
+    fee_overdue_since: date | None = None  # first overdue day, when fee_status is overdue
 
 
 class VerifyOut(ApiModel):
@@ -68,10 +75,12 @@ async def my_bus_card(request: Request, user: ApprovedStudent, con: Conn) -> Bus
     payload = {"v": service.PAYLOAD_VERSION, "sub": str(user.id), "card_no": number, "name": row["full_name"],
                "bus": row["bus_label"], "iat": iso_utc(issued_at), "until": until.isoformat()}
     signature, qr_payload = service.sign(service.derive_key(config.jwt_secret), payload)
+    fees = await current_fee_snapshot(con, user.id, store)
     return BusCardOut(card_no=number, name=row["full_name"], enrollment_no=row["enrollment_no"],
                       department=row["department"], route_name=row["route_name"], bus_label=row["bus_label"],
                       plate=row["plate"], has_photo=row["has_photo"], issued_at=issued_at, valid_until=until,
-                      signature=signature, qr_payload=qr_payload)
+                      signature=signature, qr_payload=qr_payload, fee_status=fees.status,
+                      fee_overdue_since=fees.overdue_since)
 
 
 @router.get("/bus-card/verify", response_model=VerifyOut,
