@@ -16,6 +16,7 @@ import '../../core/util/route_label.dart';
 import '../../core/util/trip_status_text.dart';
 import '../../privacy/consent.dart';
 import '../../push/push_service.dart';
+import 'card_scan_screen.dart';
 import 'driver_controller.dart';
 import 'driver_map.dart';
 import 'driver_tracking.dart';
@@ -478,7 +479,22 @@ class _DriverBodyState extends ConsumerState<_DriverBody> {
                   ),
                 ),
               ),
-              const SizedBox(height: 20),
+              const SizedBox(height: 16),
+              // Bus in-charges check boarding students' cards (Amendment A).
+              SizedBox(
+                height: 52,
+                child: OutlinedButton.icon(
+                  key: const Key('scan-card'),
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const CardScanScreen(),
+                    ),
+                  ),
+                  icon: const Icon(Icons.qr_code_scanner),
+                  label: const Text('Scan card'),
+                ),
+              ),
+              const SizedBox(height: 16),
               const LocationBanner(),
               if (state.error != null)
                 _ErrorBanner(message: state.error!.userMessage),

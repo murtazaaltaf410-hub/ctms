@@ -2,6 +2,7 @@ export 'announcement.dart';
 export 'app_config.dart';
 export 'bus.dart';
 export 'eta.dart';
+export 'fees.dart';
 export 'json.dart';
 export 'live_bus.dart';
 export 'pickup.dart';

@@ -26,6 +26,7 @@ import '../../privacy/consent.dart';
 import '../../push/push_service.dart';
 import '../../realtime/live_messages.dart';
 import '../../realtime/live_providers.dart';
+import 'fees/fee_widgets.dart';
 import 'journey/journey_widgets.dart';
 import 'journey_push.dart';
 import 'pickup_screen.dart';
@@ -119,6 +120,7 @@ class _StudentHomeScreenState extends ConsumerState<StudentHomeScreen> {
       body: Column(
         children: [
           const ConnectionBanner(),
+          const FeeOverdueBanner(),
           Expanded(
             child: switch (_tab) {
               0 => _LiveTab(

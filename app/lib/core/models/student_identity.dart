@@ -1,4 +1,5 @@
 import 'eta.dart';
+import 'fees.dart';
 import 'json.dart';
 import 'trip.dart';
 
@@ -18,6 +19,8 @@ class BusCard {
     required this.validUntil,
     required this.signature,
     required this.qrPayload,
+    this.feeStatus = FeeStatus.noFee,
+    this.feeOverdueSince,
   });
 
   factory BusCard.fromJson(Json json) => BusCard(
@@ -33,6 +36,8 @@ class BusCard {
     validUntil: json['valid_until'] as String?,
     signature: json['signature'] as String,
     qrPayload: json['qr_payload'] as String,
+    feeStatus: FeeStatus.parse(json['fee_status']),
+    feeOverdueSince: parseDateOrNull(json['fee_overdue_since']),
   );
 
   final String cardNo;
@@ -53,6 +58,12 @@ class BusCard {
 
   /// Goes into the QR code exactly as given.
   final String qrPayload;
+
+  /// Read live (not signed): `noFee` while payments are disabled.
+  final FeeStatus feeStatus;
+
+  /// First overdue day, when [feeStatus] is overdue.
+  final DateTime? feeOverdueSince;
 }
 
 /// The driver part of `GET /me/bus`.

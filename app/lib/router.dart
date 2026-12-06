@@ -10,7 +10,9 @@ import 'auth/screens/splash_screen.dart';
 import 'core/models/registration.dart';
 import 'core/models/user.dart';
 import 'features/admin/admin_home_screen.dart';
+import 'features/driver/card_scan_screen.dart';
 import 'features/driver/driver_home_screen.dart';
+import 'features/student/fees/fees_screen.dart';
 import 'features/student/registration_providers.dart';
 import 'features/student/registration_screen.dart';
 import 'features/student/student_home_screen.dart';
@@ -218,10 +220,17 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: AppRoutes.student,
         builder: (_, _) => const StudentHomeScreen(),
+        routes: [
+          // Monthly transport fee (ADR-12); 404 from the server hides it.
+          GoRoute(path: 'fees', builder: (_, _) => const FeesScreen()),
+        ],
       ),
       GoRoute(
         path: AppRoutes.driver,
         builder: (_, _) => const DriverHomeScreen(),
+        routes: [
+          GoRoute(path: 'scan', builder: (_, _) => const CardScanScreen()),
+        ],
       ),
       GoRoute(
         path: AppRoutes.admin,

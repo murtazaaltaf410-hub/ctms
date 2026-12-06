@@ -19,6 +19,9 @@ enum ApiErrorCode {
   rateLimited('RATE_LIMITED'),
   dbUnavailable('DB_UNAVAILABLE'),
 
+  /// Razorpay is down or not configured (ADR-12).
+  paymentUnavailable('PAYMENT_UNAVAILABLE'),
+
   /// No response: offline, DNS failure, timeout, server asleep (N1).
   network('NETWORK'),
 
@@ -124,6 +127,9 @@ class ApiException implements Exception {
           : 'Too many attempts. Try again in ${formatWait(retryAfter!)}.',
     ApiErrorCode.dbUnavailable =>
       'The service is busy right now. Please try again shortly.',
+    ApiErrorCode.paymentUnavailable =>
+      'Online payment is unavailable right now. Try again later or pay at '
+          'the transport office.',
     ApiErrorCode.network =>
       'Cannot reach the server. Check your internet connection.',
     ApiErrorCode.unknown => 'Something went wrong. Please try again.',

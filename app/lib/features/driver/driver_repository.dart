@@ -32,6 +32,12 @@ class DriverRepository {
     return Trip.fromJson(json as Json);
   }
 
+  /// Checks a student's bus card QR (on screen or printed). Needs the
+  /// network: the signing key is server-only.
+  Future<CardScan> scanCard(String token) async => CardScan.fromJson(
+    await _api.post('staff/bus-card/scan', body: {'token': token}) as Json,
+  );
+
   Future<List<WaitingStudent>> waitingStudents(String tripId) async {
     final json = await _api.get('trips/$tripId/pickups') as Json;
     return parseList(json['items'], WaitingStudent.fromJson);

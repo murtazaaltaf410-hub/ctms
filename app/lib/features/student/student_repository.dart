@@ -204,6 +204,44 @@ class StudentRepository {
   Future<MyEta> myEta() async =>
       MyEta.fromJson(await _api.get('me/eta') as Json);
 
+  /// `GET /me/fees`; null while payments are disabled (the server answers
+  /// 404 for every fee endpoint then).
+  Future<FeesOverview?> fees() async {
+    try {
+      return FeesOverview.fromJson(await _api.get('me/fees') as Json);
+    } on ApiException catch (e) {
+      if (e.code == ApiErrorCode.notFound) return null;
+      rethrow;
+    }
+  }
+
+  /// [periods] must be the N oldest payable months (the server checks).
+  Future<FeeOrder> createFeeOrder(List<DateTime> periods) async =>
+      FeeOrder.fromJson(
+        await _api.post(
+              'me/fees/orders',
+              body: {'periods': periods.map(dateWire).toList()},
+            )
+            as Json,
+      );
+
+  /// The checkout callback. Returns the fees after the check: months still
+  /// due mean the bank has not confirmed yet (poll [fees]).
+  Future<FeesOverview> verifyFeeOrder(
+    String orderId, {
+    required String paymentId,
+    required String signature,
+  }) async => FeesOverview.fromJson(
+    await _api.post(
+          'me/fees/orders/$orderId/verify',
+          body: {'provider_payment_id': paymentId, 'signature': signature},
+        )
+        as Json,
+  );
+
+  Future<FeeReceipt> feeReceipt(String dueId) async =>
+      FeeReceipt.fromJson(await _api.get('me/fees/receipts/$dueId') as Json);
+
   /// The latest request, or null when the student never asked.
   Future<DeregistrationRequest?> deregistration() async {
     final json = await _api.get('me/deregistration-request');

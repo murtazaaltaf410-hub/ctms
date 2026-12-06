@@ -8,6 +8,7 @@ import '../../../auth/auth_controller.dart';
 import '../../../core/models/models.dart';
 import '../../../core/ui/theme.dart';
 import '../../../core/ui/widgets/state_views.dart';
+import '../../../core/util/money.dart';
 import '../student_providers.dart';
 import '../widgets/photo_views.dart';
 
@@ -43,7 +44,8 @@ class BusCardView extends StatelessWidget {
         container: true,
         label:
             'Bus card of ${card.name}, card number ${card.cardNo}'
-            '${card.validUntil == null ? '' : ', valid until ${card.validUntil}'}',
+            '${card.validUntil == null ? '' : ', valid until ${card.validUntil}'}'
+            '${card.feeStatus == FeeStatus.overdue ? ', transport fee due' : ''}',
         child: SizedBox(
           width: _cardWidth,
           child: DecoratedBox(
@@ -66,6 +68,8 @@ class BusCardView extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   const _Header(),
+                  if (card.feeStatus == FeeStatus.overdue)
+                    _FeeDueRibbon(since: card.feeOverdueSince),
                   _Identity(card: card, photo: photo),
                   _Details(card: card),
                   _QrBlock(payload: card.qrPayload),
@@ -143,6 +147,34 @@ class _Header extends StatelessWidget {
         ),
         Container(height: 4, color: _gold),
       ],
+    );
+  }
+}
+
+/// Red band under the header while the transport fee is overdue (ADR-12).
+class _FeeDueRibbon extends StatelessWidget {
+  const _FeeDueRibbon({required this.since});
+
+  final DateTime? since;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      key: const Key('bus-card-fee-due'),
+      width: double.infinity,
+      color: const Color(0xFFC62828),
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+      child: Text(
+        since == null ? 'FEE DUE' : 'FEE DUE · SINCE ${dayLabel(since!).toUpperCase()}',
+        textAlign: TextAlign.center,
+        style: const TextStyle(
+          fontFamily: 'Geist',
+          fontSize: 13,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 1.2,
+          color: Colors.white,
+        ),
+      ),
     );
   }
 }

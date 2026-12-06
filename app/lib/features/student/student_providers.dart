@@ -144,3 +144,33 @@ final deregistrationProvider =
     AsyncNotifierProvider<DeregistrationController, DeregistrationRequest?>(
       DeregistrationController.new,
     );
+
+/// `GET /me/fees`; null while payments are disabled. Watch it only for an
+/// approved student: anyone else gets REGISTRATION_REQUIRED.
+class FeesController extends AsyncNotifier<FeesOverview?> {
+  @override
+  Future<FeesOverview?> build() => ref.read(studentRepositoryProvider).fees();
+
+  Future<void> refresh() async {
+    state = await AsyncValue.guard(
+      () => ref.read(studentRepositoryProvider).fees(),
+    );
+  }
+
+  /// Takes the fees a verify returned, and refreshes the bus card (its fee
+  /// ribbon follows the fees).
+  void settle(FeesOverview fees) {
+    state = AsyncData(fees);
+    ref.invalidate(busCardProvider);
+  }
+}
+
+final feesProvider =
+    AsyncNotifierProvider.autoDispose<FeesController, FeesOverview?>(
+      FeesController.new,
+    );
+
+final feeReceiptProvider = FutureProvider.autoDispose
+    .family<FeeReceipt, String>(
+      (ref, dueId) => ref.watch(studentRepositoryProvider).feeReceipt(dueId),
+    );

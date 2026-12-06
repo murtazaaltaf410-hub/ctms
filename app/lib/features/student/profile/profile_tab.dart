@@ -5,14 +5,16 @@ import '../../../auth/auth_controller.dart';
 import '../../../core/models/models.dart';
 import '../../../core/ui/theme.dart';
 import '../../../core/ui/widgets/section_label.dart';
+import '../fees/fee_widgets.dart';
 import '../registration_providers.dart';
 import '../widgets/photo_views.dart';
 import 'bus_card_view.dart';
 import 'deregistration_card.dart';
 import 'my_bus_card.dart';
 
-/// The student's Profile tab: who they are, the digital bus card, the bus and
-/// driver, the registration details, and the deregistration request. There is
+/// The student's Profile tab: who they are, the transport fee, the digital bus
+/// card, the bus and driver, the registration details, and the deregistration
+/// request. There is
 /// no route switcher and no "delete account": the route is locked and leaving
 /// goes through the transport office.
 class StudentProfileTab extends ConsumerWidget {
@@ -68,6 +70,7 @@ class StudentProfileTab extends ConsumerWidget {
         ),
         if (approved) ...[
           const SizedBox(height: 12),
+          const TransportFeeCard(),
           const Padding(
             padding: EdgeInsets.fromLTRB(4, 8, 4, 8),
             child: SectionLabel('Digital bus card'),
