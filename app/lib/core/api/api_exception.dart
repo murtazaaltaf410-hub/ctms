@@ -22,6 +22,9 @@ enum ApiErrorCode {
   /// Razorpay is down or not configured (ADR-12).
   paymentUnavailable('PAYMENT_UNAVAILABLE'),
 
+  /// A fee month is no longer due (paid or waived) (ADR-12).
+  alreadyPaid('ALREADY_PAID'),
+
   /// No response: offline, DNS failure, timeout, server asleep (N1).
   network('NETWORK'),
 
@@ -130,6 +133,7 @@ class ApiException implements Exception {
     ApiErrorCode.paymentUnavailable =>
       'Online payment is unavailable right now. Try again later or pay at '
           'the transport office.',
+    ApiErrorCode.alreadyPaid => 'This month is already paid or waived.',
     ApiErrorCode.network =>
       'Cannot reach the server. Check your internet connection.',
     ApiErrorCode.unknown => 'Something went wrong. Please try again.',

@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api/api_client.dart';
 import '../../core/models/models.dart';
+import 'admin_fee_providers.dart';
 import 'admin_models.dart';
 import 'admin_repository.dart';
 
@@ -151,6 +152,8 @@ void refreshStudents(WidgetRef ref) {
   ref.invalidate(adminBusesProvider);
   ref.invalidate(adminStudentDetailProvider);
   ref.invalidate(adminDeregistrationsProvider);
+  ref.invalidate(adminStudentFeesProvider);
+  ref.invalidate(adminStudentScansProvider);
 }
 
 /// One student with address and deregistration state.

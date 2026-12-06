@@ -9,8 +9,13 @@ import '../../core/ui/widgets/ctms_rail.dart';
 import '../../core/ui/widgets/state_views.dart';
 import '../../realtime/live_providers.dart';
 import '../../core/util/clock_format.dart';
+import '../../core/util/money.dart';
 import 'admin_models.dart';
 import 'campus_location_screen.dart';
+import 'card_scans_screen.dart';
+import 'fee_admin_widgets.dart';
+import 'fee_settings_screen.dart';
+import 'fees_screen.dart';
 import 'admin_providers.dart';
 import 'bus_form_dialog.dart';
 import 'driver_form_screen.dart';
@@ -395,6 +400,7 @@ class _RoutesTab extends ConsumerWidget {
             subtitle: Text(
               '${route.stopCount} stops  •  ${route.active ? 'active' : 'inactive'}'
               '${route.status == 'draft' ? '  •  draft' : ''}'
+              '${route.monthlyFeePaise == null ? '' : '  •  ${formatPaise(route.monthlyFeePaise!)}/month'}'
               '${route.polylineError == null ? '' : '\nDraft error: ${route.polylineError}'}'
               '${route.warning == null ? '' : '\n${route.warning}'}',
             ),
@@ -628,6 +634,43 @@ class _MoreTab extends ConsumerWidget {
               ),
           onTap: () => Navigator.of(context).push<void>(
             MaterialPageRoute(builder: (_) => const DeregistrationsScreen()),
+          ),
+        ),
+        const Divider(),
+        ListTile(
+          key: const Key('more-fees'),
+          leading: const Icon(Icons.currency_rupee),
+          title: const Text('Transport fees'),
+          subtitle: const Text('Dues, cash, waivers and refunds by month'),
+          onTap: () => Navigator.of(context).push<void>(
+            MaterialPageRoute(builder: (_) => const AdminFeesScreen()),
+          ),
+        ),
+        ListTile(
+          key: const Key('more-card-scans'),
+          leading: const Icon(Icons.qr_code_scanner),
+          title: const Text('Card scans'),
+          subtitle: const Text('Boarding log of scanned bus cards'),
+          onTap: () => Navigator.of(context).push<void>(
+            MaterialPageRoute(builder: (_) => const CardScansScreen()),
+          ),
+        ),
+        ListTile(
+          key: const Key('more-fee-settings'),
+          leading: const Icon(Icons.tune),
+          title: const Text('Fee settings'),
+          subtitle: ref
+              .watch(adminSettingsProvider)
+              .maybeWhen(
+                data: (settings) => Text(
+                  settings.fees.paymentsEnabled
+                      ? 'Payments on · due day ${settings.fees.dueDay}'
+                      : 'Payments off',
+                ),
+                orElse: () => const Text('Payments, due day and grace'),
+              ),
+          onTap: () => Navigator.of(context).push<void>(
+            MaterialPageRoute(builder: (_) => const FeeSettingsScreen()),
           ),
         ),
         const Divider(),
@@ -1096,6 +1139,7 @@ Future<void> _routeForm(BuildContext context, WidgetRef ref) async {
               },
           ],
           guidePolyline: draft.guidePolyline,
+          monthlyFeePaise: draft.monthlyFeePaise,
         ),
   );
 }
@@ -1122,6 +1166,39 @@ Future<void> _routeDetail(
               detail.warning!,
               style: TextStyle(color: Theme.of(sheetContext).colorScheme.error),
             ),
+          ListTile(
+            key: const Key('route-fee-tile'),
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.currency_rupee),
+            title: const Text('Monthly fee'),
+            subtitle: Text(
+              detail.monthlyFeePaise == null
+                  ? 'No fee'
+                  : formatPaise(detail.monthlyFeePaise!),
+            ),
+            trailing: const Icon(Icons.edit_outlined),
+            onTap: () async {
+              final picked = await showDialog<({int? fee})>(
+                context: sheetContext,
+                builder: (_) =>
+                    RouteFeeDialog(currentPaise: detail.monthlyFeePaise),
+              );
+              if (picked == null || !context.mounted) {
+                return;
+              }
+              if (sheetContext.mounted) {
+                Navigator.pop(sheetContext);
+              }
+              await _run(
+                context,
+                ref,
+                () => ref
+                    .read(adminRepositoryProvider)
+                    .setRouteFee(route.id, picked.fee),
+                refresh: () => ref.invalidate(adminRoutesProvider),
+              );
+            },
+          ),
           ...detail.stops.map(
             (stop) => ListTile(
               leading: Text('${stop.sequence}'),

@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 
 import '../../core/api/api_client.dart';
 import '../../core/api/api_exception.dart';
+import '../../core/models/fees.dart';
 import '../../core/models/json.dart';
 import '../../core/models/registration.dart';
 import '../../core/models/trip.dart';
@@ -189,6 +190,7 @@ class AdminRepository {
     required String name,
     required List<Map<String, Object>> stops,
     String? guidePolyline,
+    int? monthlyFeePaise,
   }) async => AdminRoute.fromJson(
     await _api.post(
       'admin/routes',
@@ -197,6 +199,7 @@ class AdminRepository {
         'active': true,
         'stops': stops,
         'guide_polyline': ?guidePolyline,
+        'monthly_fee_paise': ?monthlyFeePaise,
       },
     ) as Json,
   );
@@ -232,6 +235,12 @@ class AdminRepository {
   );
   Future<void> updateRoute(String id, Map<String, dynamic> changes) =>
       _api.patch('admin/routes/$id', body: changes);
+
+  /// Sends a literal null to clear the fee (the server reads the sent keys).
+  Future<void> setRouteFee(String id, int? monthlyFeePaise) => _api.patch(
+    'admin/routes/$id',
+    body: {'monthly_fee_paise': monthlyFeePaise},
+  );
   Future<void> addStop(String routeId, Map<String, Object> stop) =>
       _api.post('admin/routes/$routeId/stops', body: stop);
   Future<void> updateStop(String stopId, Map<String, dynamic> changes) =>
@@ -271,6 +280,111 @@ class AdminRepository {
   Future<void> removeAdmin(String id) => _api.delete('admin/admins/$id');
   Future<void> setAlertRadius(double metres) =>
       _api.put('admin/settings', body: {'alert_radius_m': metres});
+
+  // --- fees (ADR-12): every fee endpoint is 404 while payments are off -----
+
+  /// Null when payments are switched off.
+  Future<T?> _unlessPaymentsOff<T>(Future<T> Function() call) async {
+    try {
+      return await call();
+    } on ApiException catch (e) {
+      if (e.code == ApiErrorCode.notFound) return null;
+      rethrow;
+    }
+  }
+
+  /// `GET /admin/students/{id}/fees`; null when payments are off.
+  Future<StudentFees?> studentFees(String studentId) => _unlessPaymentsOff(
+    () async => StudentFees.fromJson(
+      await _api.get('admin/students/$studentId/fees') as Json,
+    ),
+  );
+
+  /// `GET /admin/fees/summary`; null when payments are off.
+  Future<FeeSummary?> feeSummary(DateTime period) => _unlessPaymentsOff(
+    () async => FeeSummary.fromJson(
+      await _api.get(
+        'admin/fees/summary',
+        query: {'period': dateWire(monthOf(period))},
+      ) as Json,
+    ),
+  );
+
+  Future<CursorPage<AdminFeeDue>> feeDues({
+    DateTime? period,
+    DueStatus? status,
+    String? routeId,
+    String? cursor,
+    int limit = 50,
+  }) async => CursorPage.fromJson(
+    await _api.get(
+      'admin/fees',
+      query: {
+        'limit': limit,
+        'period': ?(period == null ? null : dateWire(monthOf(period))),
+        'status': ?status?.name,
+        'route_id': ?routeId,
+        'cursor': ?cursor,
+      },
+    ) as Json,
+    AdminFeeDue.fromJson,
+  );
+
+  Future<AdminFeeDue> recordCash(
+    String dueId, {
+    required String receiptNo,
+    String? note,
+  }) async => AdminFeeDue.fromJson(
+    await _api.post(
+      'admin/fees/$dueId/cash',
+      body: {'receipt_no': receiptNo, 'note': ?note},
+    ) as Json,
+  );
+
+  Future<AdminFeeDue> waiveDue(String dueId, String note) async =>
+      AdminFeeDue.fromJson(
+        await _api.post('admin/fees/$dueId/waive', body: {'note': note})
+            as Json,
+      );
+
+  Future<AdminFeeDue> reopenDue(String dueId, String note) async =>
+      AdminFeeDue.fromJson(
+        await _api.post('admin/fees/$dueId/reopen', body: {'note': note})
+            as Json,
+      );
+
+  /// Paid orders flagged for a refund in the Razorpay dashboard.
+  Future<List<AdminPayment>> refundFollowUps() => _page(
+    'admin/payments',
+    AdminPayment.fromJson,
+    query: {'needs_refund': true, 'limit': 200},
+  );
+
+  Future<AdminPayment> markRefunded(String orderId) async =>
+      AdminPayment.fromJson(
+        await _api.post('admin/payments/$orderId/refund-done') as Json,
+      );
+
+  /// `GET /admin/card-scans`, newest first. [from] is a local time.
+  Future<CursorPage<CardScanEntry>> cardScans({
+    String? studentId,
+    String? busId,
+    DateTime? from,
+    String? cursor,
+    int limit = 50,
+  }) async => CursorPage.fromJson(
+    await _api.get(
+      'admin/card-scans',
+      query: {
+        'limit': limit,
+        'student_id': ?studentId,
+        'bus_id': ?busId,
+        'from': ?from?.toUtc().toIso8601String(),
+        'cursor': ?cursor,
+      },
+    ) as Json,
+    CardScanEntry.fromJson,
+  );
 
   /// Text is deliberately exposed rather than a device-specific share/save flow.
   /// It remains usable from a desktop browser and can be pasted into a spreadsheet.

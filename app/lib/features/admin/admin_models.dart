@@ -2,8 +2,10 @@ import '../../core/models/json.dart';
 import '../../core/models/registration.dart';
 import '../../core/models/student_identity.dart';
 import '../../core/models/trip.dart';
+import 'admin_fee_models.dart';
 
 export '../../core/util/phone.dart' show normalisePhone;
+export 'admin_fee_models.dart';
 
 class AdminBus {
   const AdminBus({
@@ -170,6 +172,7 @@ class AdminRoute {
     this.polylineError,
     this.polyline,
     this.warning,
+    this.monthlyFeePaise,
     this.stops = const [],
   });
   factory AdminRoute.fromJson(Json j) => AdminRoute(
@@ -184,6 +187,7 @@ class AdminRoute {
     polylineError: j['polyline_error'] as String?,
     polyline: j['polyline'] as String?,
     warning: j['warning'] as String?,
+    monthlyFeePaise: (j['monthly_fee_paise'] as num?)?.toInt(),
     stops: ((j['stops'] as List?) ?? const [])
         .map((e) => AdminStop.fromJson(e as Json))
         .toList(),
@@ -192,6 +196,9 @@ class AdminRoute {
   final bool active;
   final int stopCount;
   final String? polylineError, polyline, warning;
+
+  /// Monthly fee in paise (ADR-12); null = the route has no fee.
+  final int? monthlyFeePaise;
   final List<AdminStop> stops;
 }
 
@@ -621,6 +628,7 @@ class CampusSettings {
     this.campusLng,
     required this.campusRadiusM,
     required this.lastStopRadiusM,
+    this.fees = const FeeSettings(),
   });
 
   factory CampusSettings.fromJson(Json j) => CampusSettings(
@@ -629,6 +637,7 @@ class CampusSettings {
     campusLng: toDoubleOrNull(j['campus_lng']),
     campusRadiusM: toDoubleOrNull(j['campus_radius_m']) ?? 150,
     lastStopRadiusM: toDoubleOrNull(j['last_stop_radius_m']) ?? 100,
+    fees: FeeSettings.fromJson(j),
   );
 
   final double alertRadiusM;
@@ -636,6 +645,9 @@ class CampusSettings {
   final double? campusLng;
   final double campusRadiusM;
   final double lastStopRadiusM;
+
+  /// The fee keys of the same settings object (ADR-12).
+  final FeeSettings fees;
 
   bool get hasCampusPoint => campusLat != null && campusLng != null;
 }

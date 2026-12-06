@@ -1,11 +1,21 @@
 import 'package:flutter/material.dart';
 
-/// Asks for the reason a student will read. Pops the trimmed note, or null on
-/// cancel. Used for rejecting a registration and a deregistration request.
+/// Asks for a required note. Pops the trimmed note, or null on cancel. Used
+/// for rejecting a registration or a deregistration request (a reason the
+/// student will read) and for waiving or reopening a fee month.
 class RejectNoteDialog extends StatefulWidget {
-  const RejectNoteDialog({super.key, this.title = 'Reject registration'});
+  const RejectNoteDialog({
+    super.key,
+    this.title = 'Reject registration',
+    this.label = 'Reason (shown to the student)',
+    this.confirmLabel = 'Reject',
+    this.emptyError = 'Write a short reason for the student',
+  });
 
   final String title;
+  final String label;
+  final String confirmLabel;
+  final String emptyError;
 
   @override
   State<RejectNoteDialog> createState() => _RejectNoteDialogState();
@@ -24,7 +34,7 @@ class _RejectNoteDialogState extends State<RejectNoteDialog> {
   void _submit() {
     final text = _note.text.trim();
     if (text.isEmpty) {
-      setState(() => _error = 'Write a short reason for the student');
+      setState(() => _error = widget.emptyError);
       return;
     }
     Navigator.pop(context, text);
@@ -38,10 +48,7 @@ class _RejectNoteDialogState extends State<RejectNoteDialog> {
       controller: _note,
       maxLength: 500,
       maxLines: 3,
-      decoration: InputDecoration(
-        labelText: 'Reason (shown to the student)',
-        errorText: _error,
-      ),
+      decoration: InputDecoration(labelText: widget.label, errorText: _error),
     ),
     actions: [
       TextButton(
@@ -51,7 +58,7 @@ class _RejectNoteDialogState extends State<RejectNoteDialog> {
       FilledButton(
         key: const Key('reject-confirm'),
         onPressed: _submit,
-        child: const Text('Reject'),
+        child: Text(widget.confirmLabel),
       ),
     ],
   );

@@ -6,6 +6,7 @@ import '../../core/api/api_exception.dart';
 import '../../core/ui/polyline.dart';
 import 'admin_models.dart';
 import 'admin_providers.dart';
+import 'fee_admin_widgets.dart';
 
 /// Stop placed on the map by an admin; the server numbers them by list order.
 class DraftStop {
@@ -20,10 +21,14 @@ class RouteDraft {
     required this.name,
     required this.stops,
     this.guidePolyline,
+    this.monthlyFeePaise,
   });
 
   final String name;
   final List<DraftStop> stops;
+
+  /// Create mode only: the monthly fee in paise; null = no fee (ADR-12).
+  final int? monthlyFeePaise;
 
   /// The chosen suggested road (encoded); the server keeps it while the
   /// stops lie on it. Null when the stops were only tapped in.
@@ -122,6 +127,7 @@ class RouteMapEditor extends ConsumerStatefulWidget {
 
 class _RouteMapEditorState extends ConsumerState<RouteMapEditor> {
   final _name = TextEditingController();
+  final _fee = TextEditingController();
   final _stops = <DraftStop>[];
   var _mapType = MapType.hybrid;
   GoogleMapController? _map;
@@ -142,6 +148,7 @@ class _RouteMapEditorState extends ConsumerState<RouteMapEditor> {
   @override
   void dispose() {
     _name.dispose();
+    _fee.dispose();
     _fromQuery.dispose();
     _toQuery.dispose();
     super.dispose();
@@ -156,7 +163,9 @@ class _RouteMapEditorState extends ConsumerState<RouteMapEditor> {
 
   bool get _canSave =>
       _stops.length >= widget.minStops &&
-      (!widget.askName || _name.text.trim().isNotEmpty);
+      (!widget.askName ||
+          (_name.text.trim().isNotEmpty &&
+              validateRouteFee(_fee.text) == null));
 
   /// Index of the guide vertex nearest [p] (a cheap "how far along" measure).
   int _alongGuide(LatLng p) {
@@ -611,6 +620,14 @@ class _RouteMapEditorState extends ConsumerState<RouteMapEditor> {
                         ),
                       ),
                     ),
+                  if (widget.askName)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                      child: RouteFeeField(
+                        controller: _fee,
+                        onChanged: (_) => setState(() {}),
+                      ),
+                    ),
                   if (widget.routeSearch) _searchPanel(theme),
                 ],
               ),
@@ -685,6 +702,9 @@ class _RouteMapEditorState extends ConsumerState<RouteMapEditor> {
                             name: _name.text.trim(),
                             stops: _stops,
                             guidePolyline: _guide,
+                            monthlyFeePaise: widget.askName
+                                ? rupeesToPaise(_fee.text)
+                                : null,
                           ),
                         )
                       : null,

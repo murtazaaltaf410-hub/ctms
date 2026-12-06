@@ -11,6 +11,7 @@ import '../student/widgets/photo_views.dart';
 import 'admin_models.dart';
 import 'admin_providers.dart';
 import 'deregistrations_screen.dart';
+import 'fee_admin_widgets.dart';
 import 'reject_note_dialog.dart';
 
 class StatusChip extends StatelessWidget {
@@ -224,6 +225,9 @@ class _StudentDetailScreenState extends ConsumerState<StudentDetailScreen> {
             ),
             if (s.deregistration != null)
               _DeregistrationCard(request: s.deregistration!),
+            const SizedBox(height: 12),
+            StudentFeesSection(studentId: s.id),
+            StudentScansSection(studentId: s.id, studentName: s.fullName),
             if (_error != null)
               Padding(
                 padding: const EdgeInsets.only(top: 12),
