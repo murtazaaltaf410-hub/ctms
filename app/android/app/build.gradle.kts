@@ -48,13 +48,16 @@ android {
 
     flavorDimensions += "env"
     productFlavors {
+        // ADR-13: the staging flavour IS the production app (Firebase ctms-c0df6, gitignored
+        // src/staging/google-services.json). Keep the ".staging" package id: Firebase, Google
+        // sign-in and the Maps key restriction are registered for it, and changing it makes a new app.
         create("staging") {
             dimension = "env"
             applicationIdSuffix = ".staging"
-            versionNameSuffix = "-staging"
-            manifestPlaceholders["appLabel"] = "CTMS Staging"
+            manifestPlaceholders["appLabel"] = "CTMS"
             manifestPlaceholders["mapsApiKey"] = mapsApiKey("staging")
         }
+        // Unused (ADR-13): no prod google-services.json or Firebase options exist.
         create("prod") {
             dimension = "env"
             manifestPlaceholders["appLabel"] = "CTMS"

@@ -274,3 +274,17 @@ only; seat booking and attendance stay out of scope.
   `PAYMENT_UNAVAILABLE` (Razorpay failed or is not configured). A bad signature is 400 `VALIDATION_ERROR`.
 - **Bus in-charge scanning (Amendment A):** in-charges are `driver`-role users; scans are logged in
   `card_scans` (180-day retention). Fee records themselves are financial records and kept indefinitely.
+
+## ADR-13: The staging app flavour is the production app (2026-12-06)
+
+- **Decision:** the Android app is shipped from the `staging` flavour only (`in.edu.uok.ctms.staging`,
+  Firebase project `ctms-c0df6`, gitignored `app/android/app/src/staging/google-services.json`,
+  `lib/main_staging.dart`). Its launcher label is "CTMS" and it has no "-staging" version suffix. The `prod`
+  flavour stays in Gradle but is unused: it has no `google-services.json` and `firebase_options_prod.dart` is a placeholder.
+- **Why:** Firebase Auth, Google sign-in (SHA-1), FCM and the restricted Maps key are already registered for the
+  staging package. Registering a second Android app would duplicate all of it for no pilot benefit, and
+  renaming the package would make Android treat it as a different app.
+- **Consequences:** builds always use `--flavor staging -t lib/main_staging.dart` with the live
+  `API_BASE_URL`. Release builds are still signed with the debug key from this PC until a release keystore is
+  created. That key must be backed up, and its SHA-1 must be registered in Firebase and on the Maps key before the
+  signing key changes.

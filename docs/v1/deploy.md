@@ -95,9 +95,11 @@ Not used: `DB_STATEMENT_CACHE_SIZE` (only for the transaction pooler, which we d
 
 Build the app with the Render URL (it must end in `/api/v1`):
 
+The **staging flavour is the production app** (ADR-13). Its package is `in.edu.uok.ctms.staging`, the launcher label is "CTMS", and it reads the gitignored `app/android/app/src/staging/google-services.json`. Don't build the `prod` flavour; it has no Firebase config.
+
 ```bash
 cd app
-flutter build apk --flavor staging --release \
+flutter build apk --flavor staging -t lib/main_staging.dart --release \
   --dart-define=API_BASE_URL=https://<your-service>.onrender.com/api/v1 \
   --dart-define=GOOGLE_SERVER_CLIENT_ID=<web-client-id>
 ```
