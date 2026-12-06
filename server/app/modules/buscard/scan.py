@@ -54,7 +54,7 @@ class ScanOut(ApiModel):
     bus_match: bool | None = Field(default=None, description="null when the scanner has no bus")
     fee_status: FeeStatus | None = None
     unpaid_since: date | None = None
-    overdue_since: date | None = None
+    overdue_since: date | None = None  # first overdue day (the day after the grace ends)
     months_unpaid: int | None = None
     outstanding_paise: int | None = None
 

@@ -51,7 +51,7 @@ Status: PLAN, nothing implemented yet. Written 2026-12-06. Every phase is self-c
     - `bus_match`: true/false when the scanner is assigned a bus (`buses.driver_id = scanner`), null otherwise
     - `fee_status` (`no_fee|paid|due|overdue`; always `no_fee` when payments are disabled)
     - `unpaid_since`: the oldest unpaid period
-    - `overdue_since`: the date its grace ended
+    - `overdue_since`: the first overdue day (day after grace ends)
     - `months_unpaid` and `outstanding_paise`
 - **`public.card_scans`** (in migration 0015): `id`, `scanned_by`, `student_id` (nullable for fake cards), `result`, `bus_id` (the scanner's bus or null), `fee_status`, `scanned_at`. It works as a boarding log, and the admin can list it with `GET /admin/card-scans?student_id=&bus_id=&from=` (cursor). Retention keeps 180 days; add it to `jobs/retention.py` with config `card_scan_retention_days`.
 - **Photo access:** extend the `GET /students/{id}/photo` permission check (`students/router.py:120-135`, today it allows the student, an admin, or the driver of the student's bus or pickup) to also allow a driver who has a `card_scans` row for that student within `card_scan_photo_window_s` (600). This lets the in-charge match the face.

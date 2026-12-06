@@ -149,12 +149,57 @@ async def test_reconcile_settles_captured_and_expires_stale(live_app, client, co
     dues = dict(await con.fetch("select d.student_id, d.status from public.fee_dues d"))
     assert sorted(dues.values()) == ["due", "paid"]
 
-    provider.fail = PaymentApiError("timeout", "Razorpay timed out")
     frozen.advance(1800)
-    assert await fee_reconcile_tick(live_app) == {"settled": 0, "expired": 0}   # Razorpay down: try later
-    provider.fail = None
     assert await fee_reconcile_tick(live_app) == {"settled": 0, "expired": 1}
     assert await order_status(con, stale["order_id"]) == "expired"
+
+
+async def test_reconcile_expires_past_ttl_while_razorpay_is_down(live_app, client, con, student, provider, frozen):
+    _, headers = await student()
+    placed = (await order(client, headers, [DEC])).json()
+    provider.fail = PaymentApiError("timeout", "Razorpay timed out")
+    frozen.advance(600)
+    assert await fee_reconcile_tick(live_app) == {"settled": 0, "expired": 0}   # within the TTL: try later
+    assert await order_status(con, placed["order_id"]) == "created"
+    frozen.advance(1500)
+    assert await fee_reconcile_tick(live_app) == {"settled": 0, "expired": 1}   # an outage does not stall expiry
+    assert await order_status(con, placed["order_id"]) == "expired"
+
+
+async def test_reconcile_settles_late_capture_on_expired_or_failed_order(live_app, client, con, student, provider,
+                                                                          frozen):
+    s1, h1 = await student(1)
+    s2, h2 = await student(2)
+    s3, h3 = await student(3)
+    expired = (await order(client, h1, [DEC])).json()
+    failed = (await order(client, h2, [DEC])).json()
+    cash = (await order(client, h3, [DEC])).json()
+    frozen.advance(2000)
+    assert await fee_reconcile_tick(live_app) == {"settled": 0, "expired": 3}
+    await con.execute("update public.payment_orders set status = 'failed' where id = $1", failed["order_id"])
+    await con.execute("update public.fee_dues set status = 'paid', paid_via = 'cash' where student_id = $1", s3)
+    assert await fee_reconcile_tick(live_app) == {"settled": 0, "expired": 0}   # nothing captured: stay put
+
+    for placed, pay_id in ((expired, "pay_late1"), (failed, "pay_late2"), (cash, "pay_late3")):
+        provider.pay(placed["provider_order_id"], pay_id, FEE)
+    assert await fee_reconcile_tick(live_app) == {"settled": 3, "expired": 0}
+    flags = dict(await con.fetch("select id, needs_refund from public.payment_orders where status = 'paid'"))
+    assert {str(k): v for k, v in flags.items()} == {
+        expired["order_id"]: False, failed["order_id"]: False, cash["order_id"]: True}  # cash came first
+    dues = dict(await con.fetch("select student_id, paid_via from public.fee_dues"))
+    assert dues == {s1: "razorpay", s2: "razorpay", s3: "cash"}
+    assert await fee_reconcile_tick(live_app) == {"settled": 0, "expired": 0}   # paid orders are not asked again
+
+
+async def test_reconcile_ignores_expired_orders_past_max_age(live_app, client, con, student, provider, frozen):
+    _, headers = await student()
+    placed = (await order(client, headers, [DEC])).json()
+    await con.execute("update public.payment_orders set status = 'expired', created_at = $2 where id = $1",
+                      placed["order_id"], NOW - timedelta(days=2))
+    provider.pay(placed["provider_order_id"], "pay_ancient", FEE)
+    assert await fee_reconcile_tick(live_app) == {"settled": 0, "expired": 0}
+    assert provider.lookups == []
+    assert await order_status(con, placed["order_id"]) == "expired"
 
 
 async def test_reconcile_expires_orders_without_razorpay_id_or_too_old(live_app, client, con, student, provider,

@@ -134,7 +134,7 @@ class StudentFees(ApiModel):
     currency: str
     monthly_fee_paise: int | None
     unpaid_since: date | None
-    overdue_since: date | None
+    overdue_since: date | None  # first overdue day (the day after the grace ends)
     months_unpaid: int
     outstanding_paise: int
     dues: list[AdminDueOut]

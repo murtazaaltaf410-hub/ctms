@@ -128,7 +128,7 @@ class FeeSnapshot:
 
     status: CardFeeStatus
     unpaid_since: date | None = None     # the oldest unpaid period
-    overdue_since: date | None = None    # first overdue day of the oldest overdue due (its grace end + 1)
+    overdue_since: date | None = None    # first overdue day (day after grace ends) of the oldest overdue due
     months_unpaid: int = 0
     outstanding_paise: int = 0
 

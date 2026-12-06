@@ -7,11 +7,14 @@ fee_reminders   every `fee_reminder_interval_s`, only between `fee_reminder_hour
                 day, 2 `fee_reminder_lead_days` before the grace ends, 3 once it is overdue. A month that is
                 already further along gets only its current stage (one push, not three). The tag
                 `fee-<period>` makes a later reminder replace the earlier one on the phone.
-fee_reconcile   every `fee_reconcile_interval_s`: orders still `created` between `fee_reconcile_min_age_s`
-                and `fee_reconcile_max_age_s` old are looked up at Razorpay; a captured payment settles the
-                order (a backup for the checkout callback and the webhook). Orders older than
-                `payment_order_ttl_s` with no captured payment, and ones that never got a Razorpay order
-                id, become `expired`.
+fee_reconcile   every `fee_reconcile_interval_s`: orders with a Razorpay order id that are `created`,
+                `expired` or `failed` and between `fee_reconcile_min_age_s` and `fee_reconcile_max_age_s`
+                old are looked up at Razorpay; a captured payment settles the order (a backup for the
+                checkout callback and the webhook, and for a payment captured after the order expired or
+                a payment on it failed). `created` orders older than `payment_order_ttl_s` with no
+                captured payment, or whose lookup fails (a Razorpay outage does not stall expiry; a later
+                capture is still found while the order is younger than the max age), ones older than the
+                max age, and ones that never got a Razorpay order id, become `expired`.
 """
 
 from __future__ import annotations
@@ -140,26 +143,33 @@ async def fee_reconcile_tick(app: Any) -> dict[str, int]:
             """update public.payment_orders set status = 'expired'
                 where status = 'created' and provider_order_id is null and created_at < $1""", now - ttl)
         counts["expired"] += int(status.rsplit(" ", 1)[-1])
+        # Expired and failed orders are re-checked too: the student can still complete (or retry) a payment
+        # on the Razorpay order after we gave up on it. settle_order marks it paid; needs_refund if the
+        # months were settled another way meanwhile.
         orders = await con.fetch(
-            """select id, provider_order_id, created_at from public.payment_orders
-                where status = 'created' and provider_order_id is not null and created_at < $1
-                order by created_at""", now - min_age)
+            """select id, status, provider_order_id, created_at from public.payment_orders
+                where provider_order_id is not null and created_at < $1
+                  and (status = 'created' or (status in ('expired', 'failed') and created_at >= $2))
+                order by created_at""", now - min_age, now - max_age)
         provider = payment_provider_for(app) if orders else None
         for order in orders:
             age = now - order["created_at"]
-            if age > max_age:
+            open_order = order["status"] == "created"
+            if open_order and age > max_age:
                 await expire(con, order["id"])
                 continue
             try:
                 payments = await provider.order_payments(order["provider_order_id"])
             except PaymentApiError as exc:
                 log.warning("reconcile: razorpay order_payments failed: %s", exc.kind)
+                if open_order and age > ttl:
+                    await expire(con, order["id"])
                 continue
             captured = next((p for p in payments if p.status == "captured"), None)
             if captured is not None:
                 if await settle_order(con, order["id"], captured.id, source="reconcile"):
                     counts["settled"] += 1
-            elif age > ttl:
+            elif open_order and age > ttl:
                 await expire(con, order["id"])
     if any(counts.values()):
         log.info("fee reconcile: %s", counts)
