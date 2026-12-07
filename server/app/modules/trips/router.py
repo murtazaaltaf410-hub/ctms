@@ -28,7 +28,7 @@ async def get_active_trip(request: Request, user: Driver, con: Conn) -> TripOut 
 
 @router.post("/start", response_model=TripOut, status_code=201)
 async def start_trip(request: Request, user: Driver, con: Conn, body: StartTripIn | None = None) -> TripOut:
-    """Start a trip on the driver's linked bus (default route unless `route_id` is given).
+    """Start a trip on the driver's linked bus, on a route assigned to the driver (see StartTripIn.route_id).
 
     `type` is `scheduled` when the start is within `schedule_match_window_s` of a
     timetable slot (campus time zone), else `ad_hoc`. 409 TRIP_ALREADY_ACTIVE if the

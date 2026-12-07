@@ -27,7 +27,8 @@ class DriverState {
   final Trip? trip;
   final List<RouteSummary> routes;
 
-  /// The driver's bus and its assigned route; null when it could not load.
+  /// The driver's bus; null when it could not load. The route to drive comes
+  /// from [routes] (the admin's assignment on the driver), not the bus.
   final DriverProfile? profile;
   final bool loading;
   final bool busy;
@@ -147,8 +148,8 @@ class DriverController extends Notifier<DriverState> {
     }
   }
 
-  /// The assigned route comes from the profile; without it the ready screen
-  /// still works and the server decides.
+  /// The linked bus; without it the ready screen still works and the server
+  /// decides.
   Future<DriverProfile?> _profileOrNull() async {
     try {
       return await _repository.profile();
@@ -157,11 +158,11 @@ class DriverController extends Notifier<DriverState> {
     }
   }
 
-  /// Starts on the bus's assigned route; drivers never pick one.
-  Future<void> start(TripDirection direction) async {
+  /// Starts on `routeId`, one of the driver's assigned routes.
+  Future<void> start(TripDirection direction, {String? routeId}) async {
     state = state.copyWith(busy: true, clearError: true);
     try {
-      final trip = await _repository.startTrip(direction);
+      final trip = await _repository.startTrip(direction, routeId: routeId);
       await _tracker.start(trip, await _batchLimit);
       state = state.copyWith(trip: trip, busy: false, buffered: 0);
       _watchTrip(true);

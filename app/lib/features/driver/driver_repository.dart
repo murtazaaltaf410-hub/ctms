@@ -22,12 +22,12 @@ class DriverRepository {
   Future<RouteDetail> route(String routeId) async =>
       RouteDetail.fromJson(await _api.get('routes/$routeId') as Json);
 
-  /// Starts a trip on the route assigned to the driver's bus. The route is
-  /// never sent: the server rejects any other than the bus's default route.
-  Future<Trip> startTrip(TripDirection direction) async {
+  /// Starts a trip on one of the routes the admin assigned to this driver
+  /// (`routes/assigned`); the server refuses any other.
+  Future<Trip> startTrip(TripDirection direction, {String? routeId}) async {
     final json = await _api.post(
       'trips/start',
-      body: {'direction': direction.wire},
+      body: {'direction': direction.wire, 'route_id': ?routeId},
     );
     return Trip.fromJson(json as Json);
   }

@@ -38,23 +38,56 @@ async def test_start_uses_default_route_and_is_ad_hoc(client, live_app, driver_w
     assert active.json()["id"] == trip["id"]
 
 
+async def assign(con, driver: dict, *routes: dict, replace: bool = False) -> None:
+    if replace:
+        await con.execute("delete from public.driver_route_assignments where driver_id = $1", driver["driver_id"])
+    await con.executemany("insert into public.driver_route_assignments (driver_id, route_id) values ($1, $2)",
+                          [(driver["driver_id"], r["id"]) for r in routes])
+
+
 async def test_start_with_explicit_route(client, con, live_app, driver_with_bus, make_route):
     other = await make_route(name="Other")
     driver = await driver_with_bus()
-    resp = await client.post("/api/v1/trips/start", json={"route_id": str(other["id"])}, headers=driver["headers"])
-    assert resp.status_code == 400 and resp.json()["error"]["code"] == "VALIDATION_ERROR"
-    await con.execute(
-        "insert into public.driver_route_assignments (driver_id, route_id) values ($1, $2)",
-        driver["driver_id"], other["id"],
-    )
-    # Assigned to the driver is not enough: drivers run only the route set on their bus (no choosing).
+    # A route the admin has not assigned to this driver is refused.
     resp = await client.post("/api/v1/trips/start", json={"route_id": str(other["id"])}, headers=driver["headers"])
     assert resp.status_code == 400 and resp.json()["error"]["code"] == "VALIDATION_ERROR"
     assert await con.fetchval("select count(*) from public.trips where bus_id = $1", driver["bus_id"]) == 0
-    # Naming the bus's own route is accepted (older apps send it).
-    resp = await client.post("/api/v1/trips/start", json={"route_id": str(driver["route"]["id"])},
-                             headers=driver["headers"])
+    # Once assigned to the driver it is accepted, even though the bus's default route differs.
+    await assign(con, driver, other)
+    resp = await client.post("/api/v1/trips/start", json={"route_id": str(other["id"])}, headers=driver["headers"])
+    assert resp.status_code == 201 and resp.json()["route_id"] == str(other["id"])
+
+
+async def test_start_without_route_uses_the_drivers_only_assignment(client, con, live_app, driver_with_bus,
+                                                                    make_route):
+    """The admin's assignment on the driver decides, not the bus's default route."""
+    assigned = await make_route(name="Assigned")
+    driver = await driver_with_bus()
+    await assign(con, driver, assigned, replace=True)
+    resp = await client.post("/api/v1/trips/start", json={}, headers=driver["headers"])
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["route_id"] == str(assigned["id"])
+
+
+async def test_start_without_route_is_ambiguous_with_several_assignments(client, con, live_app, driver_with_bus,
+                                                                         make_route):
+    first, second = await make_route(name="First"), await make_route(name="Second")
+    driver = await driver_with_bus()
+    await assign(con, driver, first, second, replace=True)
+    resp = await client.post("/api/v1/trips/start", json={}, headers=driver["headers"])
+    assert resp.status_code == 400 and resp.json()["error"]["code"] == "VALIDATION_ERROR"
+    # The bus default still breaks the tie for older apps that never send route_id.
+    await assign(con, driver, driver["route"])
+    resp = await client.post("/api/v1/trips/start", json={}, headers=driver["headers"])
     assert resp.status_code == 201 and resp.json()["route_id"] == str(driver["route"]["id"])
+
+
+async def test_start_without_any_assignment_is_refused(client, con, live_app, driver_with_bus):
+    driver = await driver_with_bus()
+    await assign(con, driver, replace=True)
+    resp = await client.post("/api/v1/trips/start", json={}, headers=driver["headers"])
+    assert resp.status_code == 400 and resp.json()["error"]["code"] == "VALIDATION_ERROR"
+    assert await con.fetchval("select count(*) from public.trips where bus_id = $1", driver["bus_id"]) == 0
 
 
 async def test_driver_lists_only_assigned_routes(client, con, live_app, driver_with_bus, make_route, google_login):

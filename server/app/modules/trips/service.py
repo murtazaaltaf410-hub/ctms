@@ -161,25 +161,23 @@ async def start_trip(app: FastAPI, con: asyncpg.Connection, driver_id: UUID, rou
     )
     if bus is None:
         raise NotFound("No active bus is linked to this driver")
-    if route_id is not None and route_id != bus["default_route_id"]:
-        # Drivers do not choose: they run the route the admin set on their bus (students are approved for it).
-        raise ValidationFailed("route_id: drivers can only run the route assigned to their bus")
-    explicit = route_id is not None
-    route_id = route_id or bus["default_route_id"]
-    usable = route_id is not None and await con.fetchval(
-        "select true from public.routes where id = $1 and active and status = 'active'", route_id
-    )
-    if not usable:
-        # A draft/inactive default route is ignored, i.e. treated as no default (U6/U7).
-        raise ValidationFailed("route_id: route is unknown, draft or inactive" if explicit
-                               else "route_id: required because the bus has no active default route")
-    assigned = await con.fetchval(
-        """select true from public.driver_route_assignments
-           where driver_id = $1 and route_id = $2""",
-        driver_id, route_id,
-    )
-    if not assigned:
-        raise ValidationFailed("route_id: this route is not assigned to this driver")
+    # The admin's assignment on the driver decides the route (draft/inactive routes never count, U6/U7).
+    assigned = [r["route_id"] for r in await con.fetch(
+        """select dra.route_id from public.driver_route_assignments dra
+             join public.routes r on r.id = dra.route_id
+            where dra.driver_id = $1 and r.active and r.status = 'active'""",
+        driver_id,
+    )]
+    if route_id is not None:
+        if route_id not in assigned:
+            raise ValidationFailed("route_id: route is not an active route assigned to this driver")
+    elif len(assigned) == 1:
+        route_id = assigned[0]
+    elif bus["default_route_id"] in assigned:
+        route_id = bus["default_route_id"]  # several assigned: older apps never send one, the bus route wins
+    else:
+        raise ValidationFailed("route_id: no active route is assigned to this driver" if not assigned
+                               else "route_id: required because several routes are assigned to this driver")
     if await con.fetchval(
         "select true from public.trips where (bus_id = $1 or driver_id = $2) and ended_at is null",
         bus["id"], driver_id,

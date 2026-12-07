@@ -14,7 +14,8 @@ Direction = Literal["to_campus", "from_campus"]
 class StartTripIn(ApiModel):
     route_id: UUID | None = Field(
         default=None,
-        description="Omit (preferred): the bus's assigned route is used. Any other route is 400 VALIDATION_ERROR",
+        description="One of the driver's assigned routes (GET /routes/assigned). Omit: the only assigned route, "
+                    "else the bus's default route when assigned; otherwise 400 VALIDATION_ERROR",
     )
     direction: Direction = Field(
         default="to_campus",

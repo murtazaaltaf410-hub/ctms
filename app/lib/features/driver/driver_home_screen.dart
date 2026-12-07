@@ -48,6 +48,9 @@ class _DriverBodyState extends ConsumerState<_DriverBody> {
   TripDirection _direction = DateTime.now().hour < 12
       ? TripDirection.toCampus
       : TripDirection.fromCampus;
+
+  /// The route picked when several are assigned to the driver.
+  String? _routeId;
   final _note = TextEditingController();
   StreamSubscription<ForegroundPush>? _push;
 
@@ -72,7 +75,7 @@ class _DriverBodyState extends ConsumerState<_DriverBody> {
     super.dispose();
   }
 
-  Future<void> _start() async {
+  Future<void> _start(String routeId) async {
     if (!await ensureConsent(context, ref, ConsentKind.driverLocation)) return;
     if (!mounted) return;
     final gate = await ref.read(driverLocationServiceProvider).check();
@@ -81,7 +84,9 @@ class _DriverBodyState extends ConsumerState<_DriverBody> {
       await _showLocationGate(gate);
       return;
     }
-    await ref.read(driverControllerProvider.notifier).start(_direction);
+    await ref
+        .read(driverControllerProvider.notifier)
+        .start(_direction, routeId: routeId);
   }
 
   Future<void> _showLocationGate(LocationGate gate) async {
@@ -336,18 +341,22 @@ class _DriverBodyState extends ConsumerState<_DriverBody> {
     );
   }
 
-  /// The route is the one the admin set on the bus; the driver only picks the
-  /// direction. Without a bus or route there is nothing to start.
+  /// The route is the one the admin assigned to the driver (`routes/assigned`),
+  /// never the bus's default. With several the driver picks one; nothing is
+  /// preselected. Without a bus or a route there is nothing to start.
   Widget _ready(DriverState state) {
     final c = context.ctms;
     final profile = state.profile;
-    final routeId = profile?.bus?.defaultRouteId;
-    final blocker = profile == null
-        ? null
-        : profile.bus == null
+    final assigned = state.routes;
+    final routeId = assigned.length == 1
+        ? assigned.single.id
+        : assigned.any((r) => r.id == _routeId)
+        ? _routeId
+        : null;
+    final blocker = profile != null && profile.bus == null
         ? 'No bus is linked to your account. Contact the transport admin.'
-        : routeId == null
-        ? 'No route is assigned to your bus. Contact the transport admin.'
+        : assigned.isEmpty
+        ? 'No route is assigned to you. Contact the transport admin.'
         : null;
     final detail = routeId == null
         ? null
@@ -397,7 +406,7 @@ class _DriverBodyState extends ConsumerState<_DriverBody> {
                     Text(
                       blocker ??
                           (routeName == null
-                              ? 'Your bus\'s route'
+                              ? 'Choose your route'
                               : directionalRouteName(
                                   name: routeName,
                                   direction: _direction,
@@ -412,6 +421,25 @@ class _DriverBodyState extends ConsumerState<_DriverBody> {
             ],
           ),
         ),
+        if (assigned.length > 1) ...[
+          const SizedBox(height: 12),
+          Wrap(
+            key: const Key('route-choices'),
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final route in assigned)
+                ChoiceChip(
+                  key: Key('route-choice-${route.id}'),
+                  label: Text(route.name),
+                  selected: route.id == routeId,
+                  onSelected: state.busy
+                      ? null
+                      : (_) => setState(() => _routeId = route.id),
+                ),
+            ],
+          ),
+        ],
         const SizedBox(height: 16),
         SegmentedButton<TripDirection>(
           segments: [
@@ -435,7 +463,9 @@ class _DriverBodyState extends ConsumerState<_DriverBody> {
         SizedBox(
           height: 56,
           child: FilledButton.icon(
-            onPressed: state.busy || blocker != null ? null : _start,
+            onPressed: state.busy || blocker != null || routeId == null
+                ? null
+                : () => _start(routeId),
             icon: const Icon(Icons.play_arrow),
             label: Text(state.busy ? 'Starting journey...' : 'Start Journey'),
           ),

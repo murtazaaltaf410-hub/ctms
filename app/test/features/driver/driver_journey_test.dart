@@ -324,7 +324,39 @@ void main() {
     ],
   };
 
-  testWidgets('ready state shows the assigned route; start sends no route', (
+  testWidgets(
+    "ready state shows the driver's assigned route, not the bus default",
+    (tester) async {
+      // The bus default is r1, but the admin assigned only r2 to this driver.
+      final h = await pump(tester, (o) {
+        if (o.path == 'me/driver-profile') return jsonBody(200, profileJson());
+        if (o.path == 'routes/assigned') {
+          return jsonBody(200, {
+            'items': [
+              {'id': 'r2', 'name': 'Handwara Line', 'stop_count': 2},
+            ],
+          });
+        }
+        if (o.path == 'routes/r2') {
+          return jsonBody(200, {...routeDetail(), 'id': 'r2'});
+        }
+        if (o.path == 'trips/start') return jsonBody(201, activeJson());
+        return jsonBody(200, null);
+      });
+      // One assigned route: shown read-only, no choice to make.
+      expect(find.byKey(const Key('route-choices')), findsNothing);
+      await tester.tap(find.text('To campus'));
+      await tester.pumpAndSettle();
+      expect(find.text('Handwara to Delina'), findsOneWidget);
+      await tester.tap(find.text('From campus'));
+      await tester.pumpAndSettle();
+      expect(find.text('Delina to Handwara'), findsOneWidget);
+      expect(h.adapter.to('routes/r1'), isEmpty);
+      await close(tester, h);
+    },
+  );
+
+  testWidgets('several assigned routes: the driver picks one before start', (
     tester,
   ) async {
     final h = await pump(tester, (o) {
@@ -338,28 +370,39 @@ void main() {
         });
       }
       if (o.path == 'routes/r1') return jsonBody(200, routeDetail());
-      if (o.path == 'trips/start') return jsonBody(201, activeJson());
+      if (o.path == 'routes/r2') {
+        return jsonBody(200, {...routeDetail(), 'id': 'r2'});
+      }
       return jsonBody(200, null);
     });
-    // No route picker: the bus's route is shown, read-only.
-    expect(find.byType(DropdownButtonFormField<String?>), findsNothing);
-    expect(find.text('Other Line'), findsNothing);
-    await tester.tap(find.text('To campus'));
+    FilledButton startButton() => tester.widget<FilledButton>(
+      find.ancestor(
+        of: find.text('Start Journey'),
+        matching: find.byWidgetPredicate((w) => w is FilledButton),
+      ),
+    );
+    // Nothing is preselected, not even the bus default (r1).
+    expect(find.byKey(const Key('route-choices')), findsOneWidget);
+    expect(find.text('Choose your route'), findsOneWidget);
+    expect(startButton().onPressed, isNull);
+    await tester.tap(find.byKey(const Key('route-choice-r2')));
     await tester.pumpAndSettle();
-    expect(find.text('Handwara to Delina'), findsOneWidget);
-    await tester.tap(find.text('From campus'));
-    await tester.pumpAndSettle();
-    expect(find.text('Delina to Handwara'), findsOneWidget);
+    expect(startButton().onPressed, isNotNull);
+    await close(tester, h);
+  });
 
-    // The button goes through the consent and location gates first; the
-    // request itself carries only the direction.
+  testWidgets('start sends the chosen route and the direction', (tester) async {
+    final h = await pump(tester, (o) {
+      if (o.path == 'trips/start') return jsonBody(201, activeJson());
+      return jsonBody(200, o.path == 'routes/assigned' ? {'items': []} : null);
+    });
     await tester.runAsync(
       () => h.container
           .read(driverRepositoryProvider)
-          .startTrip(TripDirection.fromCampus),
+          .startTrip(TripDirection.fromCampus, routeId: 'r2'),
     );
     final post = h.adapter.to('trips/start').single;
-    expect(post.data, {'direction': 'from_campus'});
+    expect(post.data, {'direction': 'from_campus', 'route_id': 'r2'});
     await close(tester, h);
   });
 
@@ -367,15 +410,11 @@ void main() {
     tester,
   ) async {
     final h = await pump(tester, (o) {
-      if (o.path == 'me/driver-profile') {
-        return jsonBody(200, profileJson(routeId: null));
-      }
+      if (o.path == 'me/driver-profile') return jsonBody(200, profileJson());
       return jsonBody(200, o.path == 'routes/assigned' ? {'items': []} : null);
     });
     expect(
-      find.text(
-        'No route is assigned to your bus. Contact the transport admin.',
-      ),
+      find.text('No route is assigned to you. Contact the transport admin.'),
       findsOneWidget,
     );
     final button = tester.widget<FilledButton>(
