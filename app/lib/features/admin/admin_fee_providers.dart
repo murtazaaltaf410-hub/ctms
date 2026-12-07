@@ -50,7 +50,8 @@ class FeeDueFilter {
 
 class FeeDueFilterNotifier extends Notifier<FeeDueFilter> {
   @override
-  FeeDueFilter build() => const FeeDueFilter();
+  /// Opens on who still has to pay.
+  FeeDueFilter build() => const FeeDueFilter(status: DueStatus.due);
 
   void setStatus(DueStatus? status) =>
       state = FeeDueFilter(status: status, routeId: state.routeId);

@@ -1,7 +1,8 @@
 """Admin fee management (ADR-12, plan Phase 3). All 404 while `payments_enabled` is false.
 
 GET  /admin/fees?period&status&route_id      cursor list of dues with student, route and bus
-GET  /admin/fees/summary?period               per route: expected, collected online/cash, waived, outstanding
+GET  /admin/fees/summary?period               per route: expected, collected online/cash, waived, outstanding;
+                                              plus the start month and routes with students but no fee
 GET  /admin/students/{id}/fees                one student's dues and card fee status
 POST /admin/fees/{due_id}/cash {receipt_no}   paid at the office (409 ALREADY_PAID unless still due)
 POST /admin/fees/{due_id}/waive {note}        waived (409 ALREADY_PAID unless still due)
@@ -38,6 +39,7 @@ from app.modules.fees.schemas import (
     FeeSummary,
     NoteIn,
     RouteFeeTotals,
+    RouteWithoutFee,
     StudentFees,
 )
 from app.modules.fees.service import (
@@ -150,6 +152,12 @@ async def fee_summary(rules: Rules, user: AdminUser, con: Conn,
         totals=RouteFeeTotals(route_id=None, route_name=None, **sums),
         needs_refund_count=await con.fetchval(
             "select count(*) from public.payment_orders where needs_refund"),
+        start_period=rules.start_period,
+        routes_without_fee=[RouteWithoutFee(**dict(r)) for r in await con.fetch(
+            """select r.id as route_id, r.name as route_name, count(*) as student_count
+                 from public.student_profiles sp join public.routes r on r.id = sp.route_id
+                where sp.status = 'approved' and r.monthly_fee_paise is null
+                group by r.id, r.name order by r.name""")],
     )
 
 

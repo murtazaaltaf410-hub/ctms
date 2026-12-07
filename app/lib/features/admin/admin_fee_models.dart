@@ -205,6 +205,8 @@ class FeeSummary {
     required this.routes,
     required this.totals,
     required this.needsRefundCount,
+    this.startPeriod,
+    this.routesWithoutFee = const [],
   });
 
   factory FeeSummary.fromJson(Json j) => FeeSummary(
@@ -213,6 +215,11 @@ class FeeSummary {
     routes: parseList(j['routes'], RouteFeeTotals.fromJson),
     totals: RouteFeeTotals.fromJson(j['totals'] as Json),
     needsRefundCount: (j['needs_refund_count'] as num?)?.toInt() ?? 0,
+    startPeriod: parseDateOrNull(j['start_period']),
+    routesWithoutFee: parseList(
+      j['routes_without_fee'],
+      RouteWithoutFee.fromJson,
+    ),
   );
 
   final DateTime period;
@@ -222,6 +229,31 @@ class FeeSummary {
 
   /// Paid orders flagged for a refund (all periods).
   final int needsRefundCount;
+
+  /// The billing start month; null means no dues are created at all.
+  final DateTime? startPeriod;
+
+  /// Routes with approved students but no monthly fee: those students get
+  /// no dues, so they appear nowhere in the list.
+  final List<RouteWithoutFee> routesWithoutFee;
+}
+
+class RouteWithoutFee {
+  const RouteWithoutFee({
+    required this.routeId,
+    required this.routeName,
+    required this.studentCount,
+  });
+
+  factory RouteWithoutFee.fromJson(Json j) => RouteWithoutFee(
+    routeId: j['route_id'] as String,
+    routeName: j['route_name'] as String,
+    studentCount: (j['student_count'] as num).toInt(),
+  );
+
+  final String routeId;
+  final String routeName;
+  final int studentCount;
 }
 
 /// `GET /admin/students/{id}/fees`.

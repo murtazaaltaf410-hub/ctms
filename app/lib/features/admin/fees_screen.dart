@@ -38,6 +38,9 @@ class AdminFeesScreen extends ConsumerWidget {
               data: (value) => value == null
                   ? [const _PaymentsOff()]
                   : [
+                      if (value.startPeriod == null ||
+                          value.routesWithoutFee.isNotEmpty)
+                        _SetupWarning(summary: value),
                       _SummaryCard(
                         key: const Key('fee-summary-totals'),
                         title: 'All routes',
@@ -120,6 +123,60 @@ class _PaymentsOff extends StatelessWidget {
       ),
     ),
   );
+}
+
+/// Why students may be missing from the list: dues are only created from the
+/// start month, and only on routes that have a monthly fee.
+class _SetupWarning extends StatelessWidget {
+  const _SetupWarning({required this.summary});
+
+  final FeeSummary summary;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final routes = summary.routesWithoutFee;
+    return Card(
+      key: const Key('fees-setup-warning'),
+      color: theme.colorScheme.errorContainer,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Some students are not being billed',
+              style: theme.textTheme.titleSmall,
+            ),
+            const SizedBox(height: 8),
+            if (summary.startPeriod == null)
+              const Text(
+                'No billing start month is set, so no fees are created. '
+                'Set it in Fee settings.',
+              ),
+            if (routes.isNotEmpty)
+              Text(
+                'No monthly fee on: '
+                '${routes.map((r) => '${r.routeName} (${r.studentCount} '
+                    'student${r.studentCount == 1 ? '' : 's'})').join(', ')}. '
+                'Set the fee on the route to bill these students.',
+              ),
+            if (summary.startPeriod == null) ...[
+              const SizedBox(height: 12),
+              OutlinedButton(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const FeeSettingsScreen(),
+                  ),
+                ),
+                child: const Text('Fee settings'),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 class _SummaryCard extends StatelessWidget {

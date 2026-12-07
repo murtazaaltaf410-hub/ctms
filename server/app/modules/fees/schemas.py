@@ -120,12 +120,20 @@ class RouteFeeTotals(ApiModel):
     overdue_count: int
 
 
+class RouteWithoutFee(ApiModel):
+    route_id: UUID
+    route_name: str
+    student_count: int  # approved students on it: no dues are created for them until a fee is set
+
+
 class FeeSummary(ApiModel):
     period: date
     currency: str
     routes: list[RouteFeeTotals]
     totals: RouteFeeTotals
     needs_refund_count: int  # paid orders flagged for a refund in the Razorpay dashboard (all periods)
+    start_period: date | None  # fee_start_period; null = no dues are created at all
+    routes_without_fee: list[RouteWithoutFee]  # routes with approved students but no monthly fee
 
 
 class StudentFees(ApiModel):

@@ -231,3 +231,28 @@ async def test_needs_refund_list_and_refund_done(client, con, admin, student, pr
     [audit] = await audits(con, "fee.refund_done")
     assert audit["actor_id"] == admin_id and audit["target_id"] == placed["order_id"]
     assert (await client.post(f"{API}/admin/payments/{UUID(int=9)}/refund-done", headers=headers)).status_code == 404
+
+
+async def test_summary_flags_routes_with_students_but_no_fee(client, con, admin, student):
+    """Dues are only created on routes with a fee, so a fee-less route is otherwise silent: no dues, no
+    students in the list, no fee card for its students."""
+    _, headers = await admin()
+    s1, _ = await student(1)
+    await student(2)
+    no_fee = await insert_route(con, name="No Fee Route")
+    await con.execute("update public.student_profiles set route_id = $2 where user_id = $1", s1, no_fee)
+    pending, _ = await student(3, profile="pending")
+    await con.execute("update public.student_profiles set route_id = $2 where user_id = $1", pending, no_fee)
+
+    dec = (await client.get(f"{API}/admin/fees/summary", headers=headers)).json()
+    assert dec["routes_without_fee"] == [
+        {"route_id": str(no_fee), "route_name": "No Fee Route", "student_count": 1}]  # approved students only
+    assert dec["start_period"] == "2026-10-01"
+
+
+@pytest.mark.parametrize("config_overrides", [{"payments_enabled": True}])  # fee_start_period unset
+async def test_summary_reports_unset_start_period(client, admin, student):
+    _, headers = await admin()
+    await student(1)
+    dec = (await client.get(f"{API}/admin/fees/summary", headers=headers)).json()
+    assert dec["start_period"] is None and dec["routes"] == [] and dec["routes_without_fee"] == []

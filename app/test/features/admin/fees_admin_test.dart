@@ -367,9 +367,13 @@ void main() {
   group('fees screen', () {
     late Harness h;
     var off = false;
+    var missingFee = false;
+    String? startPeriod = '2026-10-01';
 
     setUp(() {
       off = false;
+      missingFee = false;
+      startPeriod = '2026-10-01';
       h = Harness.create(role: UserRole.admin);
       h.adapter.handler = (o) {
         if (o.path == 'admin/fees/summary') {
@@ -380,6 +384,15 @@ void main() {
             'routes': [totalsJson('r1', 'North Loop')],
             'totals': totalsJson(null, null),
             'needs_refund_count': 1,
+            'start_period': startPeriod,
+            'routes_without_fee': [
+              if (missingFee)
+                {
+                  'route_id': 'r9',
+                  'route_name': 'Sopore Line',
+                  'student_count': 4,
+                },
+            ],
           });
         }
         if (o.path == 'admin/fees') {
@@ -436,7 +449,16 @@ void main() {
       expect(find.text('Bilal Ahmad (NC-1)'), findsOneWidget);
       final summary = h.adapter.to('admin/fees/summary').first;
       expect(summary.queryParameters['period'], endsWith('-01'));
+      // The list opens on who still has to pay.
+      expect(h.adapter.to('admin/fees').first.queryParameters['status'], 'due');
+      expect(find.byKey(const Key('fees-setup-warning')), findsNothing);
 
+      await tester.tap(find.byKey(const Key('dues-status-all')));
+      await tester.pumpAndSettle();
+      expect(
+        h.adapter.to('admin/fees').last.queryParameters.containsKey('status'),
+        isFalse,
+      );
       await tester.tap(find.byKey(const Key('dues-status-due')));
       await tester.pumpAndSettle();
       expect(h.adapter.to('admin/fees').last.queryParameters['status'], 'due');
@@ -455,6 +477,17 @@ void main() {
         ),
         hasLength(1),
       );
+    });
+
+    testWidgets('routes without a fee and an unset start month are flagged', (
+      tester,
+    ) async {
+      missingFee = true;
+      startPeriod = null;
+      await pump(tester);
+      expect(find.byKey(const Key('fees-setup-warning')), findsOneWidget);
+      expect(find.textContaining('Sopore Line (4 students)'), findsOneWidget);
+      expect(find.textContaining('No billing start month'), findsOneWidget);
     });
 
     testWidgets('payments off shows a notice, not an error', (tester) async {
